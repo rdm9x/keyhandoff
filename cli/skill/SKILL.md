@@ -57,6 +57,26 @@ svyazka run "A" --ref "B" -- …                                         # не�
 (+ каждая строка `KEY=VAL` из значения); ssh → `SVYAZKA_HOST/USER/PORT` и ключ в ssh-agent; заметка → `SVYAZKA_TEXT`.
 Другое имя — `--env ИМЯ=поле`.
 
+**Программа не читает переменные окружения** — передай значение самым безопасным способом, который она понимает,
+строго в этом порядке:
+1. **Переменная окружения, которую программа читает сама** (`PGPASSWORD`, `MYSQL_PWD`, `CF_API_TOKEN`, `GITHUB_TOKEN`…):
+   `svyazka run "БД" --env PGPASSWORD=password -- psql -h db -U app`
+2. **stdin** (`--password-stdin`, `--token-stdin` и т. п.):
+   `svyazka run "Registry" -- sh -c 'printf "%s" "$SVYAZKA_PASSWORD" | docker login -u me --password-stdin'`
+3. **Файл без записи на диск** (опция вида `--password-file`): подстановка процесса в bash, прямо в аргументе
+   (не сохраняй `<(…)` в переменную — дескриптор закроется):
+   `svyazka run "API" -- bash -c 'tool --token-file <(printf "%s" "$SVYAZKA_TOKEN")'`
+4. **Только если ничего этого нет — аргумент** через оболочку:
+   `svyazka run "Панель" -- sh -c 'tool --password "$SVYAZKA_PASSWORD"'`. В чат и историю значение не попадёт,
+   но пока команда работает, его видно в списке процессов (`ps`) этого компьютера — скажи об этом пользователю.
+
+Всегда: в тексте команды — **только имя переменной в одинарных кавычках**, значение подставит оболочка дочернего
+процесса. Никогда не вставляй значение сам и не получай его через `get`, чтобы подставить.
+Windows: `<(…)` нет (кроме Git Bash и WSL) — используй переменную или stdin:
+`svyazka run "Registry" -- powershell -NoProfile -Command '$env:SVYAZKA_PASSWORD | docker login -u me --password-stdin'`;
+аргумент — `'tool --password $env:SVYAZKA_PASSWORD'` с той же оговоркой про список процессов. Временный файл
+с секретом на диске не создавай.
+
 **Положить секрет в файл на сервере**, не показывая его:
 ```bash
 svyazka run "Мой проект/.env прод" --ref "root@vps" -- \

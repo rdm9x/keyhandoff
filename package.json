@@ -1,6 +1,6 @@
 {
   "name": "keyhandoff",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "description": "Local encrypted keyring (macOS, Windows, Linux) that AI coding agents (Claude Code, Codex) can use without seeing your secrets",
   "type": "module",

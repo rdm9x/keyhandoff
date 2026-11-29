@@ -242,3 +242,20 @@ test('агент: один на папку — второй запуск сра�
   for (let i = 0; i < 40 && fs.existsSync(path.join(s.home, 'agent.lock')); i++) spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},50)']);
   assert.ok(!fs.existsSync(path.join(s.home, 'agent.lock')));
 });
+
+test('run: программа без переменных окружения — stdin, <(…), аргумент; значение доходит, вывод очищен', (t) => {
+  const s = sandbox(); t.after(s.stop);
+  assert.equal(s.run(['init']).status, 0);
+  assert.equal(s.run(['add', 'password', 'P', '--login', 'u', '--password', 'gen:20']).status, 0);
+  const cases = win
+    ? [['powershell', '-NoProfile', '-Command', '$p = $env:SVYAZKA_PASSWORD; "len=$($p.Length)"; $p | Write-Output']]
+    : [['sh', '-c', 'printf "%s" "$SVYAZKA_PASSWORD" | wc -c | tr -d " "; printf "%s\\n" "$SVYAZKA_PASSWORD" | cat'],
+       ['bash', '-c', 'wc -c < <(printf "%s" "$SVYAZKA_PASSWORD") | tr -d " "; cat <(printf "%s\\n" "$SVYAZKA_PASSWORD")'],
+       ['sh', '-c', 'node -e "console.log(process.argv[1].length); console.log(process.argv[1])" "$SVYAZKA_PASSWORD"']];
+  for (const cmd of cases) {
+    const r = s.run(['run', 'P', '--', ...cmd]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /20/);
+    assert.match(r.stdout, /•••/);
+  }
+});

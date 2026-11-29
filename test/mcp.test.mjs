@@ -30,6 +30,8 @@ function client(env) {
     waiting.get(m.id)?.(m);
     waiting.delete(m.id);
   });
+  // сервер упал — ожидающие запросы не висят, а сразу дают ошибку
+  p.on('exit', (code) => { for (const [, res] of waiting) res({ error: { code: 'EXIT', message: 'server exited ' + code } }); waiting.clear(); });
   let n = 0;
   const req = (method, params) => new Promise((res) => {
     const id = ++n;

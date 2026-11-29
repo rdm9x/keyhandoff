@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.1 — 2026-11-29
+
+- **Programs that take the secret only as an argument**: the skill, the MCP `run` description and the README now give
+  agents a fixed order — an environment variable the program reads itself, then stdin, then a bash `<(…)` file that
+  never touches the disk, and only last an argument via the shell (it stays out of the chat but shows in the local
+  process list while the command runs). The agent always writes just the variable name; Windows: env var or stdin.
+- Tests cover stdin, `<(…)`, argument and the PowerShell pipe: the value reaches the program, the output shows `•••`.
+
 ## 2.1.0 — 2026-11-28
 
 - **English name: Keyhandoff** (Russian stays «Связка») — keys are handed off between you and your agents by

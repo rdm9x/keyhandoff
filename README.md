@@ -135,8 +135,7 @@ The most common question: “if Claude uses my keys, doesn't it see them?” Not
 1. **The agent works with names.** `keyhandoff ls`, `find`, `show` list shelves, items, hosts and logins; secrets show up
    only as a marker that they exist (`🔒password`).
 2. **Secrets go straight into the command.** `keyhandoff run "Project/.env prod" -- docker compose up -d` — Keyhandoff
-   starts the command itself and puts the values into its environment. They never appear in the chat, in arguments
-   or on disk. `keyhandoff ssh` hands the key to `ssh-agent` for 15 minutes, also bypassing the disk.
+   starts the command itself and puts the values into its environment. They never appear in the chat or on disk. `keyhandoff ssh` hands the key to `ssh-agent` for 15 minutes, also bypassing the disk.
 3. **Output is scrubbed.** If the command prints a secret anyway (say, `env` or an error containing a token),
    Keyhandoff replaces it with `•••` before the agent sees the text.
 4. **New keys stay hidden too.** Passwords are generated inside Keyhandoff (`--password gen`), values come from a file
@@ -150,6 +149,14 @@ keyhandoff ssh "prod/root@vps" -- 'docker ps'                      # key goes to
 keyhandoff run "my-app/.env prod" -- docker compose up -d          # secrets become env vars of that process only
 keyhandoff add token "Cloudflare API" --shelf my-app --value ask   # you type the value in a system dialog
 ```
+
+**Programs that take the secret only as an argument.** The value is handed over in the safest way the program
+accepts, in this order: an environment variable it reads itself (`--env PGPASSWORD=password`); stdin
+(`printf "%s" "$SVYAZKA_PASSWORD" | docker login -u me --password-stdin`); a file that never touches the disk —
+`<(printf "%s" "$SVYAZKA_TOKEN")` in bash; and only as a last resort an argument via `sh -c '… "$SVYAZKA_PASSWORD" …'`.
+Even then the value stays out of the chat and history, but while the command runs it is visible in this computer's
+process list. The agent writes only the variable's name in single quotes — the value is filled in by the shell of the
+launched command.
 
 **Where the line is.** This protects against accidental leaks — into chat history, logs, commits, project files. It
 does not stop an agent that *deliberately* wants to steal a key: a program given a secret via `run` can encode it
