@@ -277,7 +277,8 @@ export function testDirAllowed(dir, realHome = os.userInfo().homedir) {
   };
   const inside = (p, root) => { const rel = path.relative(root, p); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
   const d = real(dir);
-  const roots = (WIN ? [path.join(realHome, 'AppData', 'Local', 'Temp'), path.join(process.env.SystemRoot || 'C:\\Windows', 'Temp')]
+  // временные папки — всегда от настоящего профиля (realHome задаёт только, где лежит хранилище)
+  const roots = (WIN ? [path.join(os.userInfo().homedir, 'AppData', 'Local', 'Temp'), path.join(process.env.SystemRoot || 'C:\\Windows', 'Temp')]
     : MAC ? ['/private/tmp', '/private/var/folders'] : ['/tmp', '/var/tmp']).map(real);
   const vault = real(path.join(realHome, '.svyazka'));
   if (d === vault || inside(d, vault) || inside(vault, d)) return false;
