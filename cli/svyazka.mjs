@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto';
 import * as core from '../core.js';
 import * as foreign from '../importers.js';
 import { Redactor } from './redact.mjs';
+import { programsOf } from './approval.mjs';
 import zlib from 'node:zlib';
 import * as sys from './platform.mjs';
 import * as i18n from '../i18n.js';
@@ -258,7 +259,7 @@ async function runAgent() {
     const secrets = core.SECRET_FIELDS[it.type] || [];
     const fields = {};
     for (const [k, v] of Object.entries(it.f || {})) {
-      if (secrets.includes(k) || k === 'history' || k === 'anchor' || v === '' || v == null) continue;
+      if (secrets.includes(k) || k === 'history' || k === 'anchor' || k === 'past' || v === '' || v == null) continue;
       fields[k] = v;
     }
     return {
@@ -306,9 +307,26 @@ async function runAgent() {
     return out;
   }
 
+  // Одобрение команд с секретами (run-approval: off | new | always; по умолчанию new).
+  // Агент впервые запускает программу с секретами записи → Touch ID / Windows Hello; ответ запоминается для пары
+  // «запись + программы» (в самом хранилище — агент не может подделать). Человек в своём терминале не спрашивается.
+  async function approveRun(its, programs, cmdText, c, conn) {
+    const mode = st.data.settings.runApproval || 'new';
+    if (mode === 'off' || !conn?.isAgent) return;
+    const key = programs.join('+');
+    const need = mode === 'always' ? its : its.filter((it) => !st.data.approvals.some((a) => a.item === it.id && a.programs === key));
+    if (!need.length) return;
+    await confirmSecret(t('{0} запускает {1} с секретами {2}: {3}', who(c), key, need.map(label).join(', '), String(cmdText).slice(0, 240)));
+    audit(c, 'approve', need.map(label).join(', '), key);
+    if (mode === 'new') {
+      st.data.approvals.push(...need.map((it) => ({ item: it.id, programs: key, at: Date.now() })));
+      await persist();
+    }
+  }
+
   // Скрытые заметки и секрет 2FA в команды не отдаются: их видит только человек (svyazka get после Touch ID)
   const noCmdField = (field) => {
-    if (field === 'hidden' || field === 'totp') fail(t('Поле {0} не передаётся в команды — его видит только человек: svyazka get', field));
+    if (field === 'hidden' || field === 'totp' || field === 'past') fail(t('Поле {0} не передаётся в команды — его видит только человек: svyazka get', field));
   };
 
   function secretEnv(it, envmap) {
@@ -332,7 +350,7 @@ async function runAgent() {
     return env;
   }
 
-  const secretValues = (its) => its.flatMap((it) => (core.SECRET_FIELDS[it.type] || []).map((k) => it.f[k]))
+  const secretValues = (its) => its.flatMap((it) => (core.SECRET_FIELDS[it.type] || []).map((k) => it.f[k]).concat((it.f.past || []).map((p) => p.v)))
     .concat(its.filter((i) => i.type === 'token').flatMap((i) => String(i.f.value || '').split('\n').flatMap((l) => {
       // значение строки KEY=VAL — и как есть, и без кавычек (в окружение команды оно попадает без них)
       const v = l.split('=').slice(1).join('=').trim();
@@ -486,7 +504,10 @@ async function runAgent() {
     async set({ ref, fields, title, shelf }, c) {
       await ensureUnlocked(t('{0} меняет запись «{1}».', who(c), ref));
       const it = resolve(ref);
-      Object.assign(it.f, materialize(it.type, it.title, fields, { who: who(c), shelf: shelfName(it.shelfId) }));
+      const next = materialize(it.type, it.title, fields, { who: who(c), shelf: shelfName(it.shelfId) });
+      if ('past' in next) fail(t('Прошлые значения меняются только в приложении'));
+      core.rememberPast(it, next); // старое значение секрета — в историю записи (3 последних, 90 дней)
+      Object.assign(it.f, next);
       if (title) it.title = title;
       if (shelf) it.shelfId = findShelf(shelf, true).id;
       it.updated = Date.now();
@@ -506,6 +527,7 @@ async function runAgent() {
     },
 
     async get({ ref, field }, c) {
+      if (field === 'past') fail(t('Прошлые значения видно только в приложении Связки'));
       await ensureUnlocked(t('{0} хочет прочитать секрет «{1}».', who(c), ref));
       const it = resolve(ref);
       const k = field || (core.SECRET_FIELDS[it.type] || []).find((x) => it.f[x]) || Object.keys(it.f)[0];
@@ -515,6 +537,7 @@ async function runAgent() {
       return { value: it.f[k] };
     },
     async copy({ ref, field }, c) {
+      if (field === 'past') fail(t('Прошлые значения видно только в приложении Связки'));
       await ensureUnlocked(t('{0} копирует секрет «{1}».', who(c), ref));
       const it = resolve(ref);
       const k = field || (core.SECRET_FIELDS[it.type] || []).find((x) => it.f[x]) || Object.keys(it.f)[0];
@@ -527,19 +550,21 @@ async function runAgent() {
       return t('Скопировано в буфер: {0} → {1}. Очистится через 30 с.', label(it), k);
     },
 
-    async sshadd({ ref, sock }, c) {
+    async sshadd({ ref, sock }, c, conn) {
       await ensureUnlocked(t('{0} подключается по SSH: «{1}».', who(c), ref));
       const it = resolve(ref);
       if (it.type !== 'ssh') fail(t('«{0}» — не SSH-запись', it.title));
+      await approveRun([it], ['ssh'], 'ssh ' + (it.f.user ? it.f.user + '@' : '') + (it.f.host || ''), c, conn);
       const added = sshAdd(it, sock);
       audit(c, 'ssh', label(it), added ? t('ключ в ssh-agent на 15 мин') : t('без ключа'));
       return { host: it.f.host || '', user: it.f.user || '', port: it.f.port || '', keyAdded: added, title: it.title };
     },
 
     // shell: cmd — одна строка для оболочки (sh -c / cmd.exe /c — Node сам правильно экранирует для Windows)
-    async run({ refs, envmap, cmd, cwd, env, sock, shell }, c, conn) {
+    async run({ refs, envmap, cmd, cwd, env, sock, shell, stdin }, c, conn) {
       await ensureUnlocked(t('{0} запускает команду с секретами: {1}.', who(c), cmd[0]));
       const its = refs.map(resolve);
+      await approveRun(its, programsOf(cmd, shell), shell ? cmd[0] : cmd.join(' '), c, conn);
       const senv = {};
       for (const it of its) {
         Object.assign(senv, secretEnv(it, {}));
@@ -558,7 +583,16 @@ async function runAgent() {
         if (sock || env.SSH_AUTH_SOCK) fullEnv.SSH_AUTH_SOCK = sock || env.SSH_AUTH_SOCK;
         const [bin, argv, extra] = shell ? [String(cmd[0]), [], { shell: true }] : sys.resolveSpawn(cmd[0], cmd.slice(1), fullEnv);
         // своя группа процессов (Windows — дерево): клиент пропал (Ctrl+C, закрыли терминал, MCP-клиент вышел) — гасим всё
-        const child = spawn(bin, argv, { cwd, env: fullEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: !sys.WIN, ...extra });
+        const child = spawn(bin, argv, { cwd, env: fullEnv, stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true, detached: !sys.WIN, ...extra });
+        // ввод клиента (не TTY: cat dump.sql | keyhandoff run DB -- psql) — построчными сообщениями по тому же соединению
+        if (stdin) {
+          child.stdin.on('error', () => {});
+          conn.onInput = (m) => {
+            if (m.type === 'in') child.stdin.write(Buffer.from(m.data, 'base64'));
+            else if (m.type === 'in-end') child.stdin.end();
+          };
+          send(conn, { type: 'want-input' });
+        }
         let finished = false;
         const killTree = () => {
           if (finished || !child.pid) return;
@@ -586,6 +620,35 @@ async function runAgent() {
         child.on('error', (e) => res({ code: 127, error: t('Не удалось запустить {0}: {1}', cmd[0], e.message) }));
         child.on('close', (code) => { finished = true; conn.off('close', killTree); setTimeout(() => res({ code: code ?? 1 }), 20); });
       });
+    },
+
+    async approvals(a, c) {
+      await ensureUnlocked(t('{0} смотрит одобренные команды.', who(c)));
+      return {
+        mode: st.data.settings.runApproval || 'new',
+        list: st.data.approvals.map((x) => ({ ref: (() => { const it = st.data.items.find((i) => i.id === x.item); return it ? label(it) : '—'; })(), programs: x.programs, at: new Date(x.at).toISOString().slice(0, 10) })),
+      };
+    },
+    async approvalsRevoke({ ref, programs, all }, c) {
+      await ensureUnlocked(t('{0} отзывает одобрения команд.', who(c)));
+      const before = st.data.approvals.length;
+      const it = all ? null : resolve(ref);
+      st.data.approvals = all ? [] : st.data.approvals.filter((x) => !(x.item === it.id && (!programs || x.programs === programs)));
+      await persist();
+      audit(c, 'revoke', all ? '*' : label(it), programs || '');
+      return t('Отозвано одобрений: {0}', before - st.data.approvals.length);
+    },
+    // ослабить защиту (always → new → off) — только после Touch ID: агент сам себе спрашивать не отключит
+    async approvalMode({ mode }, c) {
+      await ensureUnlocked(t('{0} меняет режим одобрения команд.', who(c)));
+      const rank = { off: 0, new: 1, always: 2 };
+      if (!(mode in rank)) fail('keyhandoff config run-approval off|new|always');
+      const cur = st.data.settings.runApproval || 'new';
+      if (rank[mode] < rank[cur]) await confirmSecret(t('ослабить одобрение команд с секретами: {0} → {1} ({2})', cur, mode, who(c)));
+      st.data.settings.runApproval = mode;
+      await persist();
+      audit(c, 'run-approval', '', `${cur} → ${mode}`);
+      return mode;
     },
 
     async pay(a, c) {
@@ -806,12 +869,20 @@ async function runAgent() {
     let buf = '';
     conn.setEncoding('utf8');
     conn.on('error', () => {});
+    let started = false;
     conn.on('data', async (d) => {
       buf += d;
+      // после запроса по тому же соединению идёт только ввод для run (stdin): {type:'in'} / {type:'in-end'}
+      if (started) {
+        let j;
+        while ((j = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, j); buf = buf.slice(j + 1); try { conn.onInput?.(JSON.parse(l)); } catch {} }
+        return;
+      }
       const i = buf.indexOf('\n');
       if (i < 0) return;
       const line = buf.slice(0, i);
-      buf = '';
+      buf = buf.slice(i + 1);
+      started = true;
       let req;
       try { req = JSON.parse(line); } catch { return conn.end(); }
       if (sys.WIN && req.token !== AGENT_TOKEN) return conn.destroy();
@@ -822,6 +893,8 @@ async function runAgent() {
         // кто спрашивает — со слов клиента, только для журнала и текста окон: Claude, Codex, «MCP: <клиент>» или терминал
         const mcp = typeof req.caller === 'string' && /^MCP: [\p{L}\p{N} ._-]{1,40}$/u.test(req.caller);
         const who = ['Claude', 'Codex'].includes(req.caller) || mcp ? req.caller : t('терминал');
+        // агент — Claude, Codex, MCP-клиент или вызов без терминала (так работают инструменты агентов); человек — терминал с TTY
+        conn.isAgent = who !== t('терминал') || req.tty !== true;
         const result = await answers.run({ ...(req.answers || {}) }, () => op(req.args || {}, who, conn));
         send(conn, { type: 'done', ok: true, result });
       } catch (e) {
@@ -918,12 +991,18 @@ async function callOnce(op, args, ans, sink) {
         buf = buf.slice(i + 1);
         if (m.type === 'out') sink ? sink.out(m.data) : process.stdout.write(m.data);
         else if (m.type === 'err') sink ? sink.err(m.data) : process.stderr.write(m.data);
+        else if (m.type === 'want-input' && !sink) {
+          // команда ждёт ввод: отдаём свой stdin (только не терминал — интерактивного TTY у run нет)
+          if (process.stdin.isTTY) { c.write(JSON.stringify({ type: 'in-end' }) + '\n'); continue; }
+          process.stdin.on('data', (b) => c.write(JSON.stringify({ type: 'in', data: Buffer.from(b).toString('base64') }) + '\n'));
+          process.stdin.on('end', () => c.write(JSON.stringify({ type: 'in-end' }) + '\n'));
+        }
         else if (m.type === 'done') m.ok ? res(m.result) : rej(new UserError(m.error, m.code, m.extra));
       }
     });
     c.on('error', rej);
     c.on('close', () => rej(new UserError(t('Агент оборвал соединение'))));
-    c.write(JSON.stringify({ op, args, caller, answers: ans, token: c.token, lang: i18n.lang() }) + '\n');
+    c.write(JSON.stringify({ op, args, caller, answers: ans, token: c.token, lang: i18n.lang(), tty: !sink && !!process.stdin.isTTY }) + '\n');
   });
 }
 
@@ -1041,6 +1120,8 @@ const help = () => [
   t('  svyazka config quick-unlock on|off      открывать Связку по Touch ID / Windows Hello (по умолчанию включено)'),
   t('  svyazka config lang ru|en|auto          язык сообщений (auto — как в системе)'),
   t('  svyazka ui                              открыть интерфейс Связки в браузере'),
+  t('  svyazka approvals [revoke <запись> | --all]  какие программы агентам разрешено запускать с секретами'),
+  t('  svyazka config run-approval off|new|always   спрашивать ли человека (по умолчанию — для новых программ)'),
   t('  svyazka update [--check]                обновиться до последнего релиза (подпись автора проверяется)'),
   t('  svyazka mcp [config]                    MCP-сервер для Cursor, Claude Desktop, Gemini CLI; config — строка для их настроек'),
   t('  svyazka log [N]                         журнал действий'),
@@ -1133,9 +1214,25 @@ async function main() {
         else refs.push(head[i]);
       }
       if (!refs.length) fail(t('Укажите запись'));
-      const r = await call('run', { refs: refs.length > 1 ? refs : [refs.join(' ')], envmap, cmd: command, cwd: process.cwd(), env: process.env, sock: process.env.SSH_AUTH_SOCK });
+      const r = await call('run', { refs: refs.length > 1 ? refs : [refs.join(' ')], envmap, cmd: command, cwd: process.cwd(), env: process.env, sock: process.env.SSH_AUTH_SOCK, stdin: !process.stdin.isTTY });
       if (r.error) console.error(r.error);
       return process.exit(r.code);
+    }
+    case 'approvals': {
+      if (args[0] === 'revoke') {
+        const all = args.includes('--all');
+        const rest = args.slice(1).filter((x) => x !== '--all');
+        const pi = rest.indexOf('--program');
+        const programs = pi >= 0 ? rest[pi + 1] : null;
+        const ref = rest.filter((x, i) => pi < 0 || (i !== pi && i !== pi + 1)).join(' ');
+        if (!all && !ref) fail(t('keyhandoff approvals revoke <запись> [--program P] | --all'));
+        return console.log(await call('approvalsRevoke', { ref, programs, all }));
+      }
+      return out(await call('approvals'), (r) => {
+        console.log(t('Одобрение команд агентов: {0}', { off: t('не спрашивать'), new: t('спрашивать для новых программ'), always: t('спрашивать каждый раз') }[r.mode]));
+        if (!r.list.length) return console.log(t('Одобренных команд пока нет'));
+        for (const a of r.list) console.log(`  ${a.ref}  ← ${a.programs}  (${a.at})`);
+      });
     }
     case 'pay': return out(await call('pay'), (r) => {
       if (!r.length) return console.log(t('Платежей нет'));
@@ -1194,6 +1291,11 @@ async function main() {
           try { const salt = JSON.parse(fs.readFileSync(VAULT, 'utf8')).salt; if (TEST) fs.rmSync(path.join(DIR, 'quick-test.json'), { force: true }); else sys.quickDelete(quickId(salt), { touchid: TOUCHID, dir: DIR }); } catch {}
         }
         return console.log(on ? t('Открытие по {0}: включено (сработает после следующего ввода пароля)', sys.verifyName()) : t('Открытие по {0}: выключено, сохранённый ключ удалён', sys.verifyName()));
+      }
+      if (args[0] === 'run-approval') {
+        if (!['off', 'new', 'always'].includes(args[1])) fail('keyhandoff config run-approval off|new|always');
+        const m = await call('approvalMode', { mode: args[1] });
+        return console.log(t('Одобрение команд агентов: {0}', { off: t('не спрашивать'), new: t('спрашивать для новых программ'), always: t('спрашивать каждый раз') }[m]));
       }
       if (args[0] === 'update-check') {
         const on = { on: true, off: false }[args[1]];

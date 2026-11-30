@@ -142,6 +142,10 @@ Xcode и Command Line Tools не нужны.
    в системное окно (`ask`). Передать секрет текстом в аргументах нельзя — команда откажет.
 5. **Показать значение может только человек.** `svyazka get` / `copy` требуют вашего Touch ID или Windows Hello,
    и каждое обращение записано в журнал (`svyazka log`) с пометкой, кто это был: вы, Claude, Codex или MCP-клиент.
+6. **Новые программы одобряете вы.** Когда агент впервые запускает программу с секретами записи, вы подтверждаете
+   это Touch ID или Windows Hello — один раз для пары «запись + программа» (`svyazka config run-approval off|new|always`,
+   отозвать — в Настройках или `svyazka approvals revoke`). При смене секрета Связка хранит 3 прошлых значения
+   90 дней — видите их только вы, в приложении.
 
 ```bash
 svyazka ssh "prod/root@vps" -- 'docker ps'                      # ключ — в ssh-agent на 15 минут, на диск не пишется
@@ -186,6 +190,8 @@ stdin (`printf "%s" "$SVYAZKA_PASSWORD" | docker login -u me --password-stdin`);
 | `svyazka export <файл>` | для другого менеджера: `.json` (Bitwarden, все записи) или `.csv` (пароли) — после Touch ID, без шифрования |
 | `svyazka log`, `status`, `lock` | журнал, состояние, закрыть сейчас |
 | `svyazka update [--check]` | обновиться до последнего подписанного релиза |
+| `svyazka approvals [revoke …]` | какие программы агентам можно запускать с секретами; `config run-approval off\|new\|always` |
+| `cat dump.sql \| svyazka run БД -- psql` | ввод передаётся команде (без интерактивного терминала) |
 | `svyazka mcp`, `mcp config` | MCP-сервер для Cursor, Claude Desktop, Gemini CLI; строка для их настроек |
 | `svyazka config lang ru\|en\|auto` | язык интерфейса (auto — по системе) |
 

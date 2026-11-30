@@ -143,6 +143,10 @@ The most common question: “if Claude uses my keys, doesn't it see them?” Not
    system dialog (`ask`). Passing a secret as a plain argument is refused.
 5. **Only a person can reveal a value.** `keyhandoff get` / `copy` need your Touch ID or Windows Hello, and every access
    is logged (`keyhandoff log`) with who did it — you, Claude, Codex or an MCP client.
+6. **You approve new programs.** The first time an agent runs a program with an item's secrets, you confirm it with
+   Touch ID or Windows Hello — once per item and program (`keyhandoff config run-approval off|new|always`,
+   revoke in Settings or with `keyhandoff approvals revoke`). Changing a secret keeps its last 3 values for 90 days —
+   only you see them, in the app.
 
 ```bash
 keyhandoff ssh "prod/root@vps" -- 'docker ps'                      # key goes to ssh-agent for 15 min, never to disk
@@ -188,6 +192,8 @@ secrets — they are all in the audit log. Details in [SECURITY.md](SECURITY.md)
 | `keyhandoff export <file>` | for another manager: `.json` (Bitwarden, all items) or `.csv` (passwords) — after Touch ID, unencrypted |
 | `keyhandoff log`, `status`, `lock` | audit log, state, lock now |
 | `keyhandoff update [--check]` | update to the latest signed release |
+| `keyhandoff approvals [revoke …]` | programs agents may run with secrets; `config run-approval off\|new\|always` |
+| `cat dump.sql \| keyhandoff run DB -- psql` | stdin goes to the command (no interactive TTY) |
 | `keyhandoff mcp`, `mcp config` | MCP server for Cursor, Claude Desktop, Gemini CLI; the snippet for their settings |
 | `keyhandoff config lang en\|ru\|auto` | interface language (auto — by the system) |
 

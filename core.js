@@ -99,6 +99,7 @@ export function normalize(d) {
   // цвет полки идёт в style — только #rrggbb (данные могли прийти из чужого бэкапа)
   for (const sh of d.shelves) if (!/^#[0-9a-f]{6}$/i.test(sh.color || '')) sh.color = '#a3aec2';
   d.items ||= [];
+  d.approvals ||= []; // одобренные человеком пары «запись + программа» для run (см. cli/approval.mjs)
   d.deleted ||= [];
   d.settings = { autoLock: 5, currency: 'RUB', ...(d.settings || {}) };
   d.meta = { created: Date.now(), lastBackup: 0, ...(d.meta || {}) };
@@ -180,6 +181,24 @@ export const FIELDS = {
   note: [{ k: 'text' }, { k: 'hidden', secret: 1 }],
 };
 export const SECRET_FIELDS = Object.fromEntries(Object.entries(FIELDS).map(([t, fs]) => [t, fs.filter((f) => f.secret).map((f) => f.k)]));
+
+// Прошлые значения секретов (it.f.past = [{ k, v, at }]): по 3 последних на поле, не старше 90 дней.
+// Видны только человеку в приложении — агентам (CLI, MCP, run) не отдаются никогда.
+export const PAST_KEEP = 3, PAST_DAYS = 90;
+export function prunePast(past, now = Date.now()) {
+  const fresh = (past || []).filter((p) => p && p.v && now - (p.at || 0) < PAST_DAYS * 864e5).sort((a, b) => b.at - a.at);
+  const per = {};
+  return fresh.filter((p) => (per[p.k] = (per[p.k] || 0) + 1) <= PAST_KEEP);
+}
+// Перед заменой секретных полей: старые значения — в историю записи
+export function rememberPast(it, next, now = Date.now()) {
+  const old = it.f || {};
+  const add = (SECRET_FIELDS[it.type] || []).filter((k) => old[k] && next[k] !== undefined && next[k] !== old[k]).map((k) => ({ k, v: old[k], at: now }));
+  if (add.length || old.past) {
+    const past = prunePast([...add, ...(old.past || [])], now);
+    if (past.length) it.f.past = past; else delete it.f.past;
+  }
+}
 export const PERIOD_MONTHS = [1, 3, 6, 12, 24, 36, 0];
 export const COLORS = ['#7aa2ff', '#5fe0a8', '#ffc266', '#ff7eb6', '#b18cff', '#5ad1f0', '#ff8a5c', '#a3aec2'];
 

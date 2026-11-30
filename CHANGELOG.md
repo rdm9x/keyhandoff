@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.3.0 — 2026-11-30
+
+- **You approve new programs**: the first time an agent runs a program with an item's secrets (`run`, `ssh`, MCP),
+  Keyhandoff asks for Touch ID / Windows Hello and shows the item and the command. The answer is remembered per
+  item + program; `sh -c '…'` counts the programs inside. Modes: `keyhandoff config run-approval off|new|always`
+  (default `new`; weakening needs Touch ID). Revoke in Settings or with `keyhandoff approvals revoke`. You in your own
+  terminal are not asked. This also closes the Codex sandbox gap: an approved `svyazka` no longer means “any program”.
+- **Past values**: changing a secret keeps the previous value — the last 3 per field for 90 days. See and restore them in
+  the app; agents never get them (CLI, MCP, `run`).
+- **stdin for `run`**: `cat dump.sql | keyhandoff run DB -- psql` — input is passed to the command (no interactive TTY).
+
 ## 2.2.0 — 2026-11-30
 
 Security fixes after an external review — **thanks to @sfrangulov for the review**.

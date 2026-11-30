@@ -1,7 +1,7 @@
 // Связка — ключи, пароли и оплаты. Всё шифруется на устройстве, сети не нужно.
 
 import { convertForeign, toCSV, toBitwarden } from './importers.js';
-import { normAmount } from './core.js';
+import { normAmount, rememberPast, prunePast } from './core.js';
 import { ITER, uid, rand, deriveKey, seal, openVault, decryptWith, importRaw, b64d, newVault, normalize, mergeData, tombstone, isVaultBlob, isPlainImport,
   addMonths, todayISO, markPaid, planPlainImport } from './core.js';
 import { makeT, setLang, lang, langFromTag, locale, plural } from './i18n.js';
@@ -21,7 +21,7 @@ const t = makeT({ en: EN });
   document.title = t('Связка');
 }
 
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 
 const $ = (s, r = document) => r.querySelector(s);
 const app = $('#app');
@@ -561,6 +561,20 @@ function vItem(it) {
       rows = `<div class="fv"><div class="fl">${t('Срок')}</div><div class="fval">${dueChip({ ...d, warn: 30 }, true)}</div></div>` + rows;
     }
     body = `<div class="glass list">${rows || `<div class="empty">${t('Пусто')}</div>`}</div>`;
+    const past = prunePast(f.past);
+    if (past.length) {
+      body += `<h2 class="sec"><span>${t('Прошлые значения')}</span></h2><div class="glass list">${past.map((p) => {
+        const fd = ty.fields.find((x) => x.k === p.k) || { l: p.k };
+        const i = f.past.indexOf(p);
+        return `<div class="fv"><div class="fl">${esc(fd.l)} · ${fmtDateTime(p.at)}</div>
+          <div class="fval mono masked">${maskOf(p.v, fd)}</div>
+          <div class="fa">
+            <button class="mini" data-act="reveal-past" data-id="${it.id}" data-i="${i}" aria-label="${t('Показать')}">${ic(I.eye)}</button>
+            <button class="mini" data-act="copy-past" data-id="${it.id}" data-i="${i}" aria-label="${t('Скопировать')}">${ic(I.copy)}</button>
+            <button class="pill" data-act="restore-past" data-id="${it.id}" data-i="${i}">${t('Вернуть')}</button>
+          </div></div>`;
+      }).join('')}</div><p class="foot muted">${t('Связка хранит 3 прошлых значения каждого секрета 90 дней. Агенты их не видят.')}</p>`;
+    }
   }
   return `${top('', `<a class="icon-btn glass" href="#/edit/${it.id}" aria-label="${t('Изменить')}">${ic(I.edit)}</a>`, sh ? '#/shelf/' + sh.id : '#/')}
     <div class="hero">
@@ -613,6 +627,15 @@ function vSettings() {
       <label class="row static"><span class="ti t-neutral">${ic(I.clock)}</span><span class="rt"><b>${t('Автоблокировка')}</b><small>${t('При бездействии')}</small></span>
         <select id="autolock">${[1, 3, 5, 15, 30].map((m) => `<option value="${m}" ${+d.settings.autoLock === m ? 'selected' : ''}>${t('{0} мин', m)}</option>`).join('')}</select>
       </label>
+    </div>
+    <h2 class="sec"><span>${t('Команды агентов')}</span></h2>
+    <div class="glass list">
+      <div class="row static"><span class="ti t-neutral">${ic(I.shield)}</span><span class="rt"><b>${t('Спрашивать меня')}</b><small>${t('Перед запуском программы с секретами')}</small></span>
+        <div class="seg">${[['off', t('Нет')], ['new', t('Для новых')], ['always', t('Всегда')]].map(([k, l]) => `<button data-act="run-approval" data-m="${k}" class="${(d.settings.runApproval || 'new') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      </div>
+      ${(d.approvals || []).map((a, i) => { const it = item(a.item); return `<div class="row static"><span class="ti t-ssh">${ic(I.terminal)}</span><span class="rt"><b>${esc(it ? it.title : '—')} ← ${esc(a.programs)}</b><small>${esc(it ? (shelf(it.shelfId)?.name || '') : '')} · ${fmtDate(new Date(a.at).toISOString().slice(0, 10))}</small></span>
+        <button class="pill" data-act="revoke" data-i="${i}">${t('Отозвать')}</button></div>`; }).join('')
+        || `<div class="row static"><span class="rt"><small>${t('Агенты ещё ничего не запускали с секретами — разрешения появятся здесь.')}</small></span></div>`}
     </div>
     <h2 class="sec"><span>${t('Резервная копия')}</span></h2>
     <div class="glass list">
@@ -983,6 +1006,7 @@ async function saveItem(form) {
 
   it.title = title;
   it.shelfId = shelfId;
+  if (!isNew) rememberPast(it, f);
   it.f = { ...it.f, ...f };
   it.updated = Date.now();
   if (isNew) S.data.items.push(it);
@@ -1135,6 +1159,30 @@ const A = {
   import: importBackup,
   export: exportBackup,
   'export-foreign': exportForeign,
+  'run-approval': async (el) => { S.data.settings.runApproval = el.dataset.m; await save(); render(); },
+  revoke: async (el) => { S.data.approvals.splice(+el.dataset.i, 1); await save(); toast(t('Разрешение отозвано')); render(); },
+  'reveal-past': (el) => {
+    const p = item(el.dataset.id)?.f.past?.[+el.dataset.i];
+    if (!p) return;
+    const box = el.closest('.fv').querySelector('.fval');
+    const open = box.classList.toggle('open');
+    box.classList.toggle('masked', !open);
+    box.innerHTML = open ? esc(p.v) : maskOf(p.v, {});
+    el.innerHTML = ic(open ? I.eyeOff : I.eye);
+  },
+  'copy-past': (el) => { const p = item(el.dataset.id)?.f.past?.[+el.dataset.i]; if (p) copyText(p.v); },
+  'restore-past': async (el) => {
+    const it = item(el.dataset.id);
+    const p = it?.f.past?.[+el.dataset.i];
+    if (!p || !(await confirmBox(t('Вернуть прошлое значение?'), t('Текущее значение уйдёт в прошлые — его тоже можно будет вернуть.'), t('Вернуть')))) return;
+    it.f.past.splice(+el.dataset.i, 1);
+    rememberPast(it, { [p.k]: p.v });
+    it.f[p.k] = p.v;
+    it.updated = Date.now();
+    await save();
+    toast(t('Значение возвращено'));
+    render();
+  },
   copy: (el) => { const v = item(el.dataset.id)?.f[el.dataset.k]; if (v) copyText(v); },
   'copy-text': (el) => copyText(el.dataset.text),
   'copy-access': (el) => { const it = item(el.dataset.id); if (it) copyText(accessText(it), t('Доступ скопирован')); },
