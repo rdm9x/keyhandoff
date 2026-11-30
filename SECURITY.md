@@ -19,7 +19,7 @@ You should get a reply within a week.
 | Unlock | Touch ID / Windows Hello if quick unlock is on (default), otherwise a system dialog for the master password (macOS `osascript`, Windows Forms, Linux `zenity`). Without a GUI session (SSH) — the master password in the terminal of the calling command. |
 | Quick unlock | After a successful password unlock the derived **vault key** (not the password) is stored: macOS — login Keychain item created by the `svyazka-touchid` helper, which reads it only after Touch ID (other programs get a macOS access prompt); Windows — a file encrypted with DPAPI for your user, decrypted only after Windows Hello. The gate is enforced by Keyhandoff's helper, not by hardware: a process running as you on Windows could decrypt the DPAPI file without Hello. Changing the master password changes the salt, so an old stored key no longer matches and is deleted. `svyazka config quick-unlock off` deletes it. |
 | Reveal / copy / delete | macOS: Touch ID (`LocalAuthentication`, falls back to the login password). Windows: Windows Hello (`UserConsentVerifier`: fingerprint, face or PIN). Where neither is available — a confirmation dialog (weaker: any process of yours could click it). Without a GUI — the master password in the terminal. |
-| `run` | Secrets are passed as environment variables to the child process. Output is scanned and known secret values (and their lines ≥ 8 chars; for `.env` tokens each value both with and without surrounding quotes) are replaced with `•••`. Hidden notes and 2FA secrets are never passed to commands (`--env X=hidden` is refused). For programs that don't read environment variables the skill and the MCP description prescribe, in order: an env var the program reads itself, stdin, a bash process substitution `<(…)` (no file on disk), and only last a command-line argument via the shell — the value then stays out of the chat but is visible in the local process list while the command runs. |
+| `run` | Secrets are passed as environment variables to the child process. Output is scanned (`cli/redact.mjs`) and known secret values are replaced with `•••`: as is and line by line (lines ≥ 8 chars; `.env` values with and without quotes), URL-encoded (several flavours, upper- and lowercase hex), JSON-escaped, hex, and base64 — any base64-looking run in the output is decoded and hidden if it contains a secret, which also covers `Authorization: Basic` with any login. The tail of the output (as long as the longest encoded form) is held back until the next chunk, so a secret printed in halves with a pause is joined before it is checked; after 300 ms of silence everything that cannot be the beginning of a secret is shown. The command runs in its own process group (a process tree on Windows); if the client disappears — Ctrl+C, a closed terminal, a stopped MCP client — the whole group is terminated (SIGTERM, then SIGKILL after 3 s). Hidden notes and 2FA secrets are never passed to commands (`--env X=hidden` is refused). For programs that don't read environment variables the skill and the MCP description prescribe, in order: an env var the program reads itself, stdin, a bash process substitution `<(…)` (no file on disk), and only last a command-line argument via the shell — the value then stays out of the chat but is visible in the local process list while the command runs. |
 | `ssh` | The private key is piped to `ssh-add -t 900 -` — it lives in your ssh-agent for 15 minutes and never touches disk. On Windows, if the OpenSSH agent rejects the lifetime, the key is added without it and removed by Keyhandoff after 15 minutes. |
 | Secrets as arguments | Refused (`--password hunter2` fails): they would end up in shell history and agent logs. Use `gen`, `@file`, `-` or `ask`. |
 | Desktop UI | Served by the agent on `127.0.0.1` only, a random per-session token is required for the vault API (and for `/api/unlock`, which hands the page the vault key after Touch ID / Windows Hello or the master password), the `Host` header is checked (DNS-rebinding), only a fixed allowlist of static files is served. The page decrypts the vault itself with your master password. CSP: no external connections. |
@@ -41,15 +41,26 @@ On Windows the vault file relies on the default ACL of your user profile (`%USER
 - an agent accidentally printing a secret it uses.
 
 **Keyhandoff does not protect against:**
+- **sandbox escape through `run`.** The command given to `run` / `ssh` is executed by the Keyhandoff agent, outside
+  the calling agent's sandbox (e.g. Codex). Allowing `keyhandoff` / `svyazka` permanently in Codex therefore means
+  allowing any command started through `run` — with the agent's own permissions, not the sandbox's. The skill tells
+  agents to use `run` only for commands that need secrets; the audit log shows every one.
 - **malware running as your user while the vault is unlocked.** Like `ssh-agent` or a browser's password store, any
   process of yours can connect to the agent socket and ask it to run a command with secrets. Lock the vault
   (`svyazka lock`, ⌘L) when you don't need it.
-- **a program deliberately exfiltrating a secret it was given** via `run` (e.g. encoding it before printing). Redaction
-  is a safety net for accidents, not a sandbox. Every `run` is in the audit log — review it.
+- **a program deliberately exfiltrating a secret it was given** via `run`: reversing it (`rev`), splitting it across
+  lines, encrypting it, writing it to a file and reading the file in a later command, or sending it over the network.
+  Redaction catches the value and its common encodings (base64, URL, JSON, hex) printed by accident, not a program
+  that hides it on purpose. It is a safety net, not a sandbox. Every `run` is in the audit log — review it.
 - a compromised macOS, keyloggers, or someone who knows your master password;
 - loss of the master password — there is no recovery. Keep a backup of the vault (`svyazka sync`) *and* remember the password.
 
 ## Test mode
 
 The test suite answers dialogs through environment variables. This only works when **both** `SVYAZKA_TEST=1` is set
-**and** the vault directory is inside the system temp directory, never for `~/.svyazka`.
+**and** the vault directory is inside a fixed system temp directory (`/private/tmp`, `/private/var/folders` on macOS;
+`/tmp`, `/var/tmp` on Linux; `AppData\Local\Temp` and `%SystemRoot%\Temp` on Windows). The roots are not taken from
+`TMPDIR`/`TEMP`, and paths are compared after `realpath`, so a trailing slash, `/.`, a symlink or `TMPDIR=$HOME` cannot
+turn it on for the real `~/.svyazka`. (Before 2.2.0, `TMPDIR=$HOME SVYAZKA_HOME=~/.svyazka/` passed the check: if the
+agent was not running yet, a command started with these variables ran it in test mode, and after the user typed the
+master password values could be revealed without Touch ID. Reported by @sfrangulov.)

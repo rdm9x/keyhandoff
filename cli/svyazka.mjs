@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import * as core from '../core.js';
 import * as foreign from '../importers.js';
+import { Redactor } from './redact.mjs';
 import zlib from 'node:zlib';
 import * as sys from './platform.mjs';
 import * as i18n from '../i18n.js';
@@ -32,7 +33,7 @@ const SOCK = (() => {
   return path.join(os.tmpdir(), `svyazka-${h.toString(36)}.sock`);
 })();
 // Тестовый режим (ответы вместо окон) — только для временных папок, никогда для настоящего ~/.svyazka.
-const TEST = process.env.SVYAZKA_TEST === '1' && (DIR.startsWith('/private/tmp/') || DIR.startsWith(os.tmpdir())) && DIR !== path.join(os.userInfo().homedir, '.svyazka');
+const TEST = process.env.SVYAZKA_TEST === '1' && sys.testDirAllowed(DIR);
 const LOG = path.join(DIR, 'audit.log');
 const STATE = path.join(DIR, 'state.json');
 const TOUCHID = path.join(DIR, 'bin', 'svyazka-touchid');
@@ -552,27 +553,38 @@ async function runAgent() {
       }
       audit(c, 'run', its.map(label).join(', '), t('команда: {0}', path.basename(shell ? String(cmd[0]).trim().split(/\s+/)[0] : cmd[0])));
       const secrets = secretValues(its);
-      const scrub = (s) => { for (const v of secrets) s = s.split(v).join('•••'); return s; };
       return await new Promise((res) => {
         const fullEnv = { ...env, ...senv };
         if (sock || env.SSH_AUTH_SOCK) fullEnv.SSH_AUTH_SOCK = sock || env.SSH_AUTH_SOCK;
         const [bin, argv, extra] = shell ? [String(cmd[0]), [], { shell: true }] : sys.resolveSpawn(cmd[0], cmd.slice(1), fullEnv);
-        const child = spawn(bin, argv, { cwd, env: fullEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, ...extra });
-        const pipe = (stream, type) => {
-          let buf = '';
-          let timer = null;
-          const flush = (all) => {
-            const i = all ? buf.length : buf.lastIndexOf('\n') + 1;
-            if (i > 0) { send(conn, { type, data: scrub(buf.slice(0, i)) }); buf = buf.slice(i); }
+        // своя группа процессов (Windows — дерево): клиент пропал (Ctrl+C, закрыли терминал, MCP-клиент вышел) — гасим всё
+        const child = spawn(bin, argv, { cwd, env: fullEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: !sys.WIN, ...extra });
+        let finished = false;
+        const killTree = () => {
+          if (finished || !child.pid) return;
+          const kill = (sig) => {
+            try {
+              if (sys.WIN) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+              else process.kill(-child.pid, sig);
+            } catch {}
           };
+          kill('SIGTERM');
+          setTimeout(() => { if (!finished) kill('SIGKILL'); }, 3000).unref();
+        };
+        conn.once('close', killTree);
+        // вывод — через Redactor: значения и их кодировки → •••, хвост придерживается до следующей порции
+        const pipe = (stream, type) => {
+          const r = new Redactor(secrets);
           stream.setEncoding('utf8');
-          stream.on('data', (d) => { buf += d; flush(false); clearTimeout(timer); timer = setTimeout(() => flush(true), 300); });
-          stream.on('end', () => { clearTimeout(timer); flush(true); });
+          let timer = null;
+          const emit = (out) => { if (out) send(conn, { type, data: out }); };
+          stream.on('data', (d) => { emit(r.push(d)); clearTimeout(timer); timer = setTimeout(() => emit(r.idle()), 300); });
+          stream.on('end', () => { clearTimeout(timer); emit(r.end()); });
         };
         pipe(child.stdout, 'out');
         pipe(child.stderr, 'err');
         child.on('error', (e) => res({ code: 127, error: t('Не удалось запустить {0}: {1}', cmd[0], e.message) }));
-        child.on('close', (code) => setTimeout(() => res({ code: code ?? 1 }), 20));
+        child.on('close', (code) => { finished = true; conn.off('close', killTree); setTimeout(() => res({ code: code ?? 1 }), 20); });
       });
     },
 

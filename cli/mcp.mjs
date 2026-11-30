@@ -201,5 +201,6 @@ export async function serveMcp({ call, core, t, version, setCaller }) {
     p.finally(() => pending.delete(p));
   });
   await new Promise((res) => rl.on('close', res));
+  // ввод закрыт — дождаться начатых ответов; если клиент просто завершит этот процесс, агент сам остановит команды
   await Promise.allSettled([...pending]);
 }

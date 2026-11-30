@@ -261,4 +261,27 @@ function detectSystemLang() {
   return Intl.DateTimeFormat().resolvedOptions().locale;
 }
 
+// Тестовый режим (ответы из переменных вместо окон и Touch ID) — только для папки внутри системной временной папки.
+// Корни заданы жёстко, не по TMPDIR/TEMP (их задаёт вызывающий); пути сравниваются после realpath — слэш в конце, «/.»,
+// ссылки не помогают. Настоящая ~/.svyazka (и всё внутри неё) не годится никогда.
+export function testDirAllowed(dir, realHome = os.userInfo().homedir) {
+  // realpath ближайшей существующей папки + остаток пути (папки хранилища может ещё не быть)
+  const real = (p) => {
+    let cur = path.resolve(p), rest = [];
+    for (;;) {
+      try { return path.join(fs.realpathSync.native(cur), ...rest.reverse()); } catch {}
+      const up = path.dirname(cur);
+      if (up === cur) return path.resolve(p);
+      rest.push(path.basename(cur)); cur = up;
+    }
+  };
+  const inside = (p, root) => { const rel = path.relative(root, p); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
+  const d = real(dir);
+  const roots = (WIN ? [path.join(realHome, 'AppData', 'Local', 'Temp'), path.join(process.env.SystemRoot || 'C:\\Windows', 'Temp')]
+    : MAC ? ['/private/tmp', '/private/var/folders'] : ['/tmp', '/var/tmp']).map(real);
+  const vault = real(path.join(realHome, '.svyazka'));
+  if (d === vault || inside(d, vault) || inside(vault, d)) return false;
+  return roots.some((r) => inside(d, r));
+}
+
 export const tmpdir = os.tmpdir();

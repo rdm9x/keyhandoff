@@ -259,3 +259,21 @@ test('run: программа без переменных окружения —
     assert.match(r.stdout, /•••/);
   }
 });
+
+test('тестовый режим: не включается для настоящей ~/.svyazka в любом написании и вне системной временной папки', async () => {
+  const { testDirAllowed } = await import('../cli/platform.mjs');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-home-'));
+  try {
+    const vault = path.join(home, '.svyazka');
+    fs.mkdirSync(vault);
+    for (const d of [vault, vault + path.sep, path.join(vault, '.'), path.join(vault, 'sub'), vault + path.sep + '.' + path.sep]) assert.equal(testDirAllowed(d, home), false, d);
+    // ссылка из временной папки на настоящее хранилище
+    const link = path.join(home, 'link');
+    try { fs.symlinkSync(vault, link, 'junction'); assert.equal(testDirAllowed(link, home), false); } catch {}
+    // обычная временная папка — можно, даже если её ещё нет
+    assert.equal(testDirAllowed(path.join(home, 'other'), home), true);
+    assert.equal(testDirAllowed(path.join(home, 'not-yet', 'deeper'), home), true);
+    // вне системной временной папки — нельзя (TMPDIR не влияет)
+    assert.equal(testDirAllowed(path.join(os.userInfo().homedir, 'sv-test-x'), home), false);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

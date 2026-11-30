@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.2.0 — 2026-11-30
+
+Security fixes after an external review — **thanks to @sfrangulov for the review**.
+
+- **Vulnerability fixed:** test mode could be turned on for the real vault with `TMPDIR=$HOME` and a trailing slash
+  (`SVYAZKA_HOME=~/.svyazka/`). If the agent was not running yet, values could then be revealed without Touch ID once the
+  master password was typed. Test mode now accepts only fixed system temp directories, compared after `realpath`.
+- **Output redaction catches encoded secrets:** base64 (including `Authorization: Basic` with any login), URL encoding,
+  JSON escaping and hex now show as `•••`. A secret printed in halves with a pause is joined before it's checked.
+- **Ctrl+C stops the command:** `run` starts the command in its own process group; when the client disappears
+  (Ctrl+C, closed terminal, stopped MCP client) the whole group is terminated.
+- **Skill:** never put a secret's value in the command text (it lingers in history and in the agent's “don't ask again”
+  permissions); a key pasted into the chat is saved via the `ask` dialog and should be rotated. Codex: `run` executes
+  outside the Codex sandbox — described honestly in the skill and SECURITY.md.
+- Known boundary, unchanged: a program that hides the value on purpose (`rev`, files, encryption, network) — see SECURITY.md.
+
 ## 2.1.1 — 2026-11-29
 
 - **Programs that take the secret only as an argument**: the skill, the MCP `run` description and the README now give
