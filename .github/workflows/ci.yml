@@ -120,3 +120,4 @@ jobs:
           $env:SVYAZKA_RELEASE_PUBKEY = (node -e "process.stdout.write(require('crypto').generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'}))")
           powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:TEMP 'sv-install.ps1')
           if (-not $LASTEXITCODE) { throw 'установлено с чужой подписью' }
+          exit 0 # код 1 от намеренного отказа — не ошибка шага
