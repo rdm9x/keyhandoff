@@ -100,6 +100,9 @@ jobs:
           git ls-files | ForEach-Object { $d = Join-Path $src (Split-Path $_); New-Item -ItemType Directory -Force -Path $d | Out-Null; Copy-Item -LiteralPath $_ -Destination $d }
           Compress-Archive -Path $src -DestinationPath (Join-Path $rel 'svyazka-0.0.0.zip')
           "$((Get-FileHash (Join-Path $rel 'svyazka-0.0.0.zip')).Hash.ToLower())  svyazka-0.0.0.zip" | Set-Content (Join-Path $rel 'SHA256SUMS.txt')
+          # подпись одноразовым ключом; установщик принимает чужой ключ только вместе со своим адресом релизов
+          node tools/test-sign.mjs (Join-Path $rel 'SHA256SUMS.txt') (Join-Path $env:RUNNER_TEMP 'test-release.pub')
+          $env:SVYAZKA_RELEASE_PUBKEY = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'test-release.pub')
           $env:SVYAZKA_RELEASE_URL = 'file:///' + ($rel -replace '\\', '/')
           $env:SVYAZKA_NODE = 'download'
           # как однострочник из README: install.ps1 скачан отдельно, рядом нет файлов Связки
@@ -113,25 +116,7 @@ jobs:
           svyazka add password "CI" --shelf Test --login ci --password gen
           svyazka ls Test
           svyazka stop
-      - name: One-line install on Windows (install.ps1 alone, signed test release)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $rel = Join-Path $env:RUNNER_TEMP 'rel'; $stage = Join-Path $env:RUNNER_TEMP 'stage'
-          New-Item -ItemType Directory -Force -Path $rel, "$stage\svyazka" | Out-Null
-          git ls-files | Where-Object { $_ -notmatch '^(test|docs|\.github)/' } | ForEach-Object {
-            $d = Join-Path "$stage\svyazka" (Split-Path $_ -Parent); New-Item -ItemType Directory -Force -Path $d | Out-Null
-            Copy-Item -LiteralPath $_ -Destination (Join-Path "$stage\svyazka" $_) }
-          Compress-Archive -Path "$stage\svyazka" -DestinationPath "$rel\svyazka-9.9.9.zip"
-          $h = (Get-FileHash -Algorithm SHA256 "$rel\svyazka-9.9.9.zip").Hash.ToLower()
-          Set-Content -Path "$rel\SHA256SUMS.txt" -Value "$h  svyazka-9.9.9.zip" -Encoding ASCII
-          node tools/test-sign.mjs "$rel\SHA256SUMS.txt" "$env:RUNNER_TEMP\test-release.pub"
-          Copy-Item install.ps1 "$env:RUNNER_TEMP\boot.ps1"
-          $env:SVYAZKA_RELEASE_URL = ([Uri]$rel).AbsoluteUri
-          $env:SVYAZKA_RELEASE_PUBKEY = Get-Content -Raw "$env:RUNNER_TEMP\test-release.pub"
-          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\boot.ps1"
-          if ($LASTEXITCODE) { throw "bootstrap failed: $LASTEXITCODE" }
-          # подпись не тем ключом — установщик отказывается
+          # подпись не тем ключом — установщик отказывается, ничего не запускает
           $env:SVYAZKA_RELEASE_PUBKEY = (node -e "process.stdout.write(require('crypto').generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'}))")
-          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\boot.ps1"
-          if (-not $LASTEXITCODE) { throw 'installed with a wrong signature' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:TEMP 'sv-install.ps1')
+          if (-not $LASTEXITCODE) { throw 'установлено с чужой подписью' }

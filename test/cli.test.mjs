@@ -258,7 +258,7 @@ test('run: программа без переменных окружения —
     ? [['powershell', '-NoProfile', '-Command', '$p = $env:SVYAZKA_PASSWORD; "len=$($p.Length)"; $p | Write-Output']]
     : [['sh', '-c', 'printf "%s" "$SVYAZKA_PASSWORD" | wc -c | tr -d " "; printf "%s\\n" "$SVYAZKA_PASSWORD" | cat'],
        ['bash', '-c', 'wc -c < <(printf "%s" "$SVYAZKA_PASSWORD") | tr -d " "; cat <(printf "%s\\n" "$SVYAZKA_PASSWORD")'],
-       ['sh', '-c', 'node -e "console.log(process.argv[1].length); console.log(process.argv[1])" "$SVYAZKA_PASSWORD"']];
+       ['sh', '-c', 'node -e "console.log(process.argv[1].length); console.log(process.argv[1])" -- "$SVYAZKA_PASSWORD"']]; // -- : пароль может начинаться с «-»
   for (const cmd of cases) {
     const r = s.run(['run', 'P', '--', ...cmd]);
     assert.equal(r.status, 0, r.stderr);

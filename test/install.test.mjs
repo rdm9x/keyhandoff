@@ -37,9 +37,10 @@ test('install.sh: старая ссылка заменяется обёртко�
 });
 
 test('установщики: вшитый ключ подписи — тот же, что cli/release-key.pub', () => {
-  const pub = fs.readFileSync(path.join(ROOT, 'cli', 'release-key.pub'), 'utf8').trim();
-  assert.ok(fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8').includes(pub), 'install.sh');
-  assert.ok(fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8').replace(/\r\n/g, '\n').includes(pub), 'install.ps1');
+  const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n'); // git на Windows может отдать CRLF
+  const pub = read('cli', 'release-key.pub').trim();
+  assert.ok(read('install.sh').includes(pub), 'install.sh');
+  assert.ok(read('install.ps1').includes(pub), 'install.ps1');
 });
 
 test('curl | sh: подпись SHA256SUMS.txt проверяется до запуска чего-либо из архива', { skip: (process.platform === 'win32' || spawnSync('zip', ['-v']).status !== 0) && 'нужны sh и zip' }, async (t) => {
