@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, execFile } from 'node:child_process';
 import { makeT } from '../i18n.js';
 import EN from '../lang/en-cli.js';
 
@@ -218,6 +218,112 @@ export function resolveSpawn(cmd, args, env) {
     return ['cmd.exe', ['/d', '/s', '/c', '"' + [found, ...args].map(q).join(' ') + '"'], { windowsVerbatimArguments: true }];
   }
   return [found, args, {}];
+}
+
+/* ── кто на том конце сокета агента ── */
+// Решение «агент или человек» принимает агент Связки сам, по процессу-собеседнику сокета (его сообщает ядро), а не по словам
+// клиента. macOS: lsof сопоставляет адреса двух концов unix-сокета; Linux: ss -xp. Windows: не определяется (null).
+
+// UTF-8 в выводе: иначе ps на macOS экранирует кириллицу в путях (Связка.app)
+const run = (cmd, args) => new Promise((res) => {
+  execFile(cmd, args, { encoding: 'utf8', timeout: 5000, maxBuffer: 32 << 20, env: { ...process.env, LC_ALL: MAC ? 'en_US.UTF-8' : 'C.UTF-8' } },
+    (e, out) => res(e && !out ? '' : String(out || '')));
+});
+
+// PID процессов, у которых открыт другой конец принятого соединения (обычно один)
+export async function peerPids(conn) {
+  const fd = conn?._handle?.fd;
+  if (WIN || !(fd >= 0)) return [];
+  if (MAC) {
+    const recs = [];
+    let pid, cur = {};
+    for (const l of (await run('lsof', ['-nPU', '-F', 'pfdn'])).split('\n')) {
+      const k = l[0], v = l.slice(1);
+      if (k === 'p') pid = +v;
+      else if (k === 'f') { cur = { pid, f: v }; recs.push(cur); } else if (k) cur[k] = v;
+    }
+    const mine = recs.find((r) => r.pid === process.pid && r.f === String(fd));
+    if (!mine?.d) return [];
+    return [...new Set(recs.filter((r) => r.n === '->' + mine.d && r.pid !== process.pid).map((r) => r.pid))];
+  }
+  let ino;
+  try { ino = fs.readlinkSync(`/proc/self/fd/${fd}`).match(/socket:\[(\d+)\]/)?.[1]; } catch {}
+  if (!ino) return [];
+  const pids = new Set();
+  for (const l of (await run('ss', ['-xpnH'])).split('\n')) {
+    const c = l.trim().split(/\s+/);
+    // u_str ESTAB recv send ЛОКАЛЬНЫЙ ИНОД ЧУЖОЙ ИНОД users:(("x",pid=N,fd=M))
+    if (c[5] !== ino && c[7] === ino) for (const m of l.matchAll(/pid=(\d+)/g)) if (+m[1] !== process.pid) pids.add(+m[1]);
+  }
+  return [...pids];
+}
+
+// Таблица процессов: pid → { ppid, tty, exe, argv1 }
+async function processTable() {
+  const map = new Map();
+  for (const r of (await run('ps', ['-axo', 'pid=,ppid=,tty=,comm='])).split('\n')) {
+    const m = r.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
+    if (m) map.set(+m[1], { pid: +m[1], ppid: +m[2], tty: m[3], exe: m[4], argv1: '' });
+  }
+  for (const r of (await run('ps', ['-axo', 'pid=,args='])).split('\n')) {
+    const m = r.trim().match(/^(\d+)\s+\S+\s+(\S+)/);
+    if (m && map.has(+m[1])) map.get(+m[1]).argv1 = m[2];
+  }
+  if (LINUX) for (const p of map.values()) { try { p.exe = fs.readlinkSync(`/proc/${p.pid}/exe`); } catch {} }
+  return map;
+}
+
+// Программы агентов: имя файла процесса или его скрипта (node …/claude-code/cli.js)
+const AGENTS = [[/claude/, 'Claude'], [/codex/, 'Codex'], [/cursor/, 'Cursor'], [/gemini/, 'Gemini'], [/copilot/, 'Copilot'],
+  [/windsurf/, 'Windsurf'], [/aider/, 'Aider'], [/opencode/, 'opencode'], [/goose/, 'Goose'], [/^amp$/, 'Amp'], [/^kiro/, 'Kiro'], [/^qwen/, 'Qwen'], [/^cline/, 'Cline']];
+// Окна терминалов, в которых работает человек. Редакторы (VS Code, JetBrains), tmux/screen и sshd сюда не входят:
+// в них же команды запускают агенты — там Связка спрашивает, как у агента.
+const TERMINALS = new Set(['terminal', 'iterm2', 'ghostty', 'kitty', 'alacritty', 'wezterm-gui', 'hyper', 'tabby', 'gnome-terminal-server',
+  'konsole', 'xterm', 'uxterm', 'urxvt', 'rxvt', 'xfce4-terminal', 'mate-terminal', 'tilix', 'terminator', 'foot', 'qterminal', 'lxterminal', 'kgx', 'ptyxis']);
+const nameOf = (p) => path.basename(String(p || '')).replace(/^-/, '').toLowerCase();
+const agentOf = (p) => {
+  for (const [re, name] of AGENTS) if (re.test(nameOf(p.exe)) || (String(p.argv1 || '').includes('/') && re.test(p.argv1.toLowerCase()))) return name;
+  return null;
+};
+
+// Кто вызвал: { pid, kind: 'human' | 'agent' | 'unknown', agent, chain: [{pid, exe}], app }.
+// human — процесс с терминалом (tty), среди предков есть окно терминала и нет программы агента.
+// app — среди предков программа appExe (окно Связки на Mac). Ничего не удалось узнать — null.
+export async function identifyPeer(conn, { appExe } = {}) {
+  const pids = await peerPids(conn);
+  if (!pids.length) return null;
+  const procs = await processTable();
+  const chains = pids.map((pid) => {
+    const chain = [];
+    for (let p = procs.get(pid), i = 0; p && i < 40; p = procs.get(p.ppid), i++) { chain.push(p); if (p.ppid <= 1) break; }
+    return chain;
+  }).filter((c) => c.length);
+  const real = (x) => { try { return fs.realpathSync(x); } catch { return x; } };
+  return classifyPeer(chains, appExe && ((exe) => real(exe) === real(appExe)));
+}
+
+// chains — цепочки «процесс → родитель → …» ({ pid, tty, exe, argv1 }) для каждого процесса-собеседника
+export function classifyPeer(chains, isApp) {
+  let res = null;
+  for (const chain of chains) {
+    const agent = chain.map(agentOf).find(Boolean) || null;
+    const tty = !/^(\?+|-|)$/.test(chain[0].tty || '');
+    const term = chain.some((p) => TERMINALS.has(nameOf(p.exe)) || /\/Warp\.app\//.test(p.exe));
+    const app = !!isApp && chain.some((p) => p.exe && isApp(p.exe));
+    const kind = agent ? 'agent' : tty && term ? 'human' : 'unknown';
+    const r = { pid: chain[0].pid, kind, agent, app, chain: chain.map((p) => ({ pid: p.pid, exe: p.exe })) };
+    // несколько процессов держат один конец — решает самый «агентский»
+    if (!res || (kind !== 'human' && res.kind === 'human') || (kind === 'agent' && res.kind !== 'agent')) res = r;
+  }
+  return res;
+}
+
+// Рабочая папка процесса (для пространств): macOS — lsof, Linux — /proc
+export async function processCwd(pid) {
+  if (LINUX) { try { return fs.readlinkSync(`/proc/${pid}/cwd`); } catch { return null; } }
+  if (!MAC) return null;
+  const m = (await run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'])).match(/^n(.+)$/m);
+  return m ? m[1] : null;
 }
 
 // Имена родительских процессов (для пометки «Claude» / «Codex» в журнале). На Windows — пусто.

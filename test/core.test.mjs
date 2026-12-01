@@ -11,7 +11,7 @@ const session = async (pw = 'correct horse') => {
 
 test('шифрование: запечатать и открыть паролем', async () => {
   const s = await session();
-  s.data.items.push({ id: 'a', shelfId: 'x', type: 'note', title: 'T', f: { text: 'привет' }, created: 1, updated: 1 });
+  s.data.items.push({ id: 'item01', shelfId: 'x', type: 'note', title: 'T', f: { text: 'привет' }, created: 1, updated: 1 });
   const blob = await c.seal(s);
   assert.equal(blob.v, c.FORMAT);
   assert.ok(!JSON.stringify(blob).includes('привет'));
@@ -41,26 +41,26 @@ test('формат v1 (без AAD) по-прежнему читается', asyn
 
 test('слияние: новое, обновлённое, удалённое, одноимённые полки', () => {
   const a = c.newVault(), b = c.newVault();
-  a.shelves.push({ id: 's1', name: 'VPS', created: 1 });
-  b.shelves.push({ id: 's2', name: 'vps', created: 2 });
-  a.items.push({ id: 'i1', shelfId: 's1', type: 'note', title: 'старое', f: { text: '1' }, created: 1, updated: 10 });
-  a.items.push({ id: 'i3', shelfId: 's1', type: 'note', title: 'удалят', f: {}, created: 1, updated: 5 });
-  b.items.push({ id: 'i1', shelfId: 's2', type: 'note', title: 'новое', f: { text: '2' }, created: 1, updated: 20 });
-  b.items.push({ id: 'i2', shelfId: 's2', type: 'note', title: 'с другого', f: {}, created: 3, updated: 3 });
-  b.deleted.push({ kind: 'item', id: 'i3', at: 30 });
-  const { data, stats } = c.mergeData(a, b);
-  assert.deepEqual(stats, { added: 1, updated: 1, removed: 1 });
+  a.shelves.push({ id: 'shelf1', name: 'VPS', created: 1 });
+  b.shelves.push({ id: 'shelf2', name: 'vps', created: 2 });
+  a.items.push({ id: 'item01', shelfId: 'shelf1', type: 'note', title: 'старое', f: { text: '1' }, created: 1, updated: 10 });
+  a.items.push({ id: 'item03', shelfId: 'shelf1', type: 'note', title: 'удалят', f: {}, created: 1, updated: 5 });
+  b.items.push({ id: 'item01', shelfId: 'shelf2', type: 'note', title: 'новое', f: { text: '2' }, created: 1, updated: 20 });
+  b.items.push({ id: 'item02', shelfId: 'shelf2', type: 'note', title: 'с другого', f: {}, created: 3, updated: 3 });
+  b.deleted.push({ kind: 'item', id: 'item03', at: 30 });
+  const { data, stats } = c.mergeData(a, b, { applyDeletes: true });
+  assert.deepEqual(stats, { added: 1, updated: 1, removed: 1, pendingDeletes: [] });
   assert.equal(data.shelves.length, 1, 'полки склеены по имени');
-  assert.equal(data.items.find((i) => i.id === 'i1').title, 'новое');
-  assert.ok(data.items.every((i) => i.shelfId === 's1'));
-  assert.ok(!data.items.some((i) => i.id === 'i3'));
+  assert.equal(data.items.find((i) => i.id === 'item01').title, 'новое');
+  assert.ok(data.items.every((i) => i.shelfId === 'shelf1'));
+  assert.ok(!data.items.some((i) => i.id === 'item03'));
 });
 
 test('слияние: правка позже удаления — запись остаётся', () => {
   const a = c.newVault(), b = c.newVault();
-  a.shelves.push({ id: 's', name: 'S', created: 1 });
-  a.items.push({ id: 'i', shelfId: 's', type: 'note', title: 'x', f: {}, created: 1, updated: 50 });
-  b.deleted.push({ kind: 'item', id: 'i', at: 40 });
+  a.shelves.push({ id: 'shelf0', name: 'S', created: 1 });
+  a.items.push({ id: 'item00', shelfId: 'shelf0', type: 'note', title: 'x', f: {}, created: 1, updated: 50 });
+  b.deleted.push({ kind: 'item', id: 'item00', at: 40 });
   assert.equal(c.mergeData(a, b).data.items.length, 1);
 });
 

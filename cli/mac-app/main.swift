@@ -96,12 +96,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   }
 
   @objc func reloadUI() { loadUI() }
+  // адрес окна (http://127.0.0.1:порт): навигация разрешена только внутри него
+  var uiOrigin: String? = nil
+  static func origin(_ u: URL) -> String? { u.host.map { "\(u.scheme ?? "")://\($0):\(u.port ?? 80)" } }
 
   func loadUI() {
     DispatchQueue.global(qos: .userInitiated).async {
       let res = Self.svyazka(["ui", "--print"])
       DispatchQueue.main.async {
-        if let s = res.out, s.hasPrefix("http://127.0.0.1"), let u = URL(string: s) {
+        if let s = res.out, let u = URL(string: s), u.scheme == "http", u.host == "127.0.0.1", u.port != nil {
+          self.uiOrigin = Self.origin(u)
           let en = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "lang" }?.value == "en"
           if en != english { english = en; self.buildMenu() }
           self.window.title = L("Связка", "Keyhandoff")
@@ -141,11 +145,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   // ссылки наружу — в браузер; скачивание бэкапа — через окно сохранения
   func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler h: @escaping (WKNavigationActionPolicy) -> Void) {
     if a.shouldPerformDownload { return h(.download) }
-    if let u = a.request.url, let host = u.host, host != "127.0.0.1", ["http", "https"].contains(u.scheme ?? "") {
-      NSWorkspace.shared.open(u)
-      return h(.cancel)
-    }
-    h(.allow)
+    guard let u = a.request.url else { return h(.cancel) }
+    if u.scheme == "about" || (uiOrigin != nil && Self.origin(u) == uiOrigin) { return h(.allow) }
+    // наружу — только обычные ссылки, в браузере; остальное (file:, другие порты, свои схемы) — нет
+    if ["http", "https"].contains(u.scheme ?? ""), u.host != "127.0.0.1", u.host != "localhost" { NSWorkspace.shared.open(u) }
+    h(.cancel)
   }
   func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse, decisionHandler h: @escaping (WKNavigationResponsePolicy) -> Void) {
     h(r.canShowMIMEType ? .allow : .download)
@@ -160,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   // target=_blank
   func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
-    if let u = a.request.url { NSWorkspace.shared.open(u) }
+    if let u = a.request.url, ["http", "https"].contains(u.scheme ?? ""), u.host != "127.0.0.1", u.host != "localhost" { NSWorkspace.shared.open(u) }
     return nil
   }
   // <input type=file> — импорт бэкапа

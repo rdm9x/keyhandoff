@@ -74,5 +74,6 @@ cat > "$APP/Contents/Info.plist" <<EOF
 EOF
 cp "$B/svyazka-touchid" "$OUT/svyazka-touchid"
 codesign --force -s - "$OUT/svyazka-touchid" >/dev/null 2>&1
-codesign --force -s - "$APP" >/dev/null 2>&1
+# hardened runtime: другая программа не подмешает свой код в окно через DYLD_* (окно получает адрес интерфейса)
+codesign --force -o runtime -s - "$APP" >/dev/null 2>&1
 echo "Готово: $OUT/svyazka-touchid, $APP ($(lipo -archs "$OUT/svyazka-touchid"))"

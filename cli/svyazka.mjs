@@ -15,8 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import * as core from '../core.js';
 import * as foreign from '../importers.js';
-import { Redactor } from './redact.mjs';
-import { programsOf } from './approval.mjs';
+import { Redactor, BROKEN } from './redact.mjs';
+import { analyze, cleanEnv, programNames } from './approval.mjs';
 import zlib from 'node:zlib';
 import * as sys from './platform.mjs';
 import * as i18n from '../i18n.js';
@@ -34,7 +34,10 @@ const SOCK = (() => {
   return path.join(os.tmpdir(), `svyazka-${h.toString(36)}.sock`);
 })();
 // Тестовый режим (ответы вместо окон) — только для временных папок, никогда для настоящего ~/.svyazka.
-const TEST = process.env.SVYAZKA_TEST === '1' && sys.testDirAllowed(DIR);
+// Тестовый режим (ответы из переменных вместо окон и Touch ID): только в копии из git (рядом есть папка test/ — в архив
+// релиза она не входит, pack.sh) и только для хранилища во временной папке.
+const TEST = process.env.SVYAZKA_TEST === '1' && sys.testDirAllowed(DIR)
+  && fs.existsSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'test', 'cli.test.mjs'));
 const LOG = path.join(DIR, 'audit.log');
 const STATE = path.join(DIR, 'state.json');
 const TOUCHID = path.join(DIR, 'bin', 'svyazka-touchid');
@@ -165,7 +168,7 @@ async function runAgent() {
     const text = readVault();
     if (text && text !== st.fileText) {
       const blob = JSON.parse(text);
-      if (blob.salt === st.saltB64) st.data = core.mergeData(st.data, await core.decryptWith(blob, st.key)).data;
+      if (blob.salt === st.saltB64) st.data = core.mergeData(st.data, await core.decryptWith(blob, st.key), { applyDeletes: true }).data;
     }
     const out = JSON.stringify(await core.seal(st));
     writeText(VAULT, out);
@@ -215,7 +218,10 @@ async function runAgent() {
   }
 
   const confirmSecret = async (what) => {
+    // текст окна — из названий записей и команд агента: без управляющих символов, bidi и длинных строк
+    what = String(what).split('\n').map((l) => oneLine(l, 400)).join('\n').slice(0, 1200);
     if (TEST && process.env.SVYAZKA_TEST_CONFIRM != null) {
+      fs.appendFileSync(path.join(DIR, 'test-confirm.log'), what + '\n---\n'); // текст окна — для проверки
       if (process.env.SVYAZKA_TEST_CONFIRM === '1') return;
       fail(t('Не подтверждено'));
     }
@@ -307,18 +313,35 @@ async function runAgent() {
     return out;
   }
 
+  // Слить чужой файл (бэкап, другой компьютер): удаления из него — только после подтверждения человеком
+  async function mergeIn(theirs, src, c) {
+    let { data, stats } = core.mergeData(st.data, theirs);
+    if (stats.pendingDeletes.length) {
+      const list = stats.pendingDeletes.slice(0, 8).map((d) => d.title).join(', ') + (stats.pendingDeletes.length > 8 ? '…' : '');
+      try {
+        await confirmSecret(t('удалить записей и полок: {0} — так в файле {1}: {2} ({3})', stats.pendingDeletes.length, src, list, who(c)));
+        ({ data, stats } = core.mergeData(st.data, theirs, { applyDeletes: true }));
+      } catch {}
+    }
+    st.data = data;
+    return stats;
+  }
+
   // Одобрение команд с секретами (run-approval: off | new | always; по умолчанию new).
   // Агент впервые запускает программу с секретами записи → Touch ID / Windows Hello; ответ запоминается для пары
   // «запись + программы» (в самом хранилище — агент не может подделать). Человек в своём терминале не спрашивается.
-  async function approveRun(its, programs, cmdText, c, conn) {
+  // an — разбор команды (cli/approval.mjs): программы (настоящие пути), ключ одобрения или null — «спрашивать всегда».
+  async function approveRun(its, an, cmdText, c, conn) {
     const mode = st.data.settings.runApproval || 'new';
     if (mode === 'off' || !conn?.isAgent) return;
-    const key = programs.join('+');
-    const need = mode === 'always' ? its : its.filter((it) => !st.data.approvals.some((a) => a.item === it.id && a.programs === key));
+    const key = an.key;
+    const need = mode === 'always' || !key ? its : its.filter((it) => !st.data.approvals.some((a) => a.item === it.id && a.programs === key));
     if (!need.length) return;
-    await confirmSecret(t('{0} запускает {1} с секретами {2}: {3}', who(c), key, need.map(label).join(', '), String(cmdText).slice(0, 240)));
-    audit(c, 'approve', need.map(label).join(', '), key);
-    if (mode === 'new') {
+    const names = programNames(an.programs) || t('команду');
+    const note = an.unknown ? t('Команду не разобрать заранее — спрошу каждый раз.') : an.exact ? t('Одобряется только эта команда целиком.') : t('Программы: {0}', an.programs.join(', '));
+    await confirmSecret(t('{0} запускает {1} с секретами {2}', who(c), names, need.map(label).join(', ')) + '\n' + note + '\n' + t('Команда: {0}', oneLine(cmdText, 300)));
+    audit(c, 'approve', need.map(label).join(', '), key ? names : t('{0} (разово)', names));
+    if (mode === 'new' && key) {
       st.data.approvals.push(...need.map((it) => ({ item: it.id, programs: key, at: Date.now() })));
       await persist();
     }
@@ -368,11 +391,13 @@ async function runAgent() {
     if (sys.WIN) return sshAddWindows(it, key, env);
     if (it.f.passphrase) {
       // ssh-add спрашивает passphrase через SSH_ASKPASS — отдаём её из памяти агента
-      const ask = path.join(DIR, 'askpass-' + process.pid + '.sh');
-      fs.writeFileSync(ask, '#!/bin/sh\nprintf "%s" "$SVYAZKA_PP"\n', { mode: 0o700 });
+      // своя новая папка (mkdtemp) и файл, которого ещё нет (wx): заранее подложить свой нельзя
+      const tmp = fs.mkdtempSync(path.join(DIR, 'askpass-'));
+      const ask = path.join(tmp, 'askpass.sh');
+      fs.writeFileSync(ask, '#!/bin/sh\nprintf "%s" "$SVYAZKA_PP"\n', { mode: 0o700, flag: 'wx' });
       Object.assign(env, { SSH_ASKPASS: ask, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: ':0', SVYAZKA_PP: it.f.passphrase });
       const r = spawnSync('ssh-add', ['-t', String(SSH_KEY_TTL), '-'], { input: key, env, encoding: 'utf8' });
-      fs.rmSync(ask, { force: true });
+      fs.rmSync(tmp, { recursive: true, force: true });
       if (r.status !== 0) fail(t('ssh-add не принял ключ: {0}', (r.stderr || '').trim()));
     } else {
       const r = spawnSync('ssh-add', ['-t', String(SSH_KEY_TTL), '-'], { input: key, env, encoding: 'utf8' });
@@ -393,9 +418,14 @@ async function runAgent() {
       if (r.status !== 0) fail(t('ssh-add не принял ключ: {0}', (r.stderr || '').trim()));
       if (it.f.publicKey) {
         setTimeout(() => {
-          const pub = path.join(DIR, 'tmp-' + process.pid + '.pub');
-          try { fs.writeFileSync(pub, it.f.publicKey + '\n'); spawnSync('ssh-add', ['-d', pub], { env, windowsHide: true }); } catch {}
-          fs.rmSync(pub, { force: true });
+          let tmp;
+          try {
+            tmp = fs.mkdtempSync(path.join(DIR, 'pub-'));
+            const pub = path.join(tmp, 'key.pub');
+            fs.writeFileSync(pub, it.f.publicKey + '\n', { flag: 'wx' });
+            spawnSync('ssh-add', ['-d', pub], { env, windowsHide: true });
+          } catch {}
+          if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
         }, SSH_KEY_TTL * 1000).unref();
       }
     }
@@ -506,7 +536,7 @@ async function runAgent() {
       const it = resolve(ref);
       const next = materialize(it.type, it.title, fields, { who: who(c), shelf: shelfName(it.shelfId) });
       if ('past' in next) fail(t('Прошлые значения меняются только в приложении'));
-      core.rememberPast(it, next); // старое значение секрета — в историю записи (3 последних, 90 дней)
+      core.rememberPast(it, next); // старое значение секрета — в историю записи (90 дней; см. core.prunePast)
       Object.assign(it.f, next);
       if (title) it.title = title;
       if (shelf) it.shelfId = findShelf(shelf, true).id;
@@ -554,7 +584,7 @@ async function runAgent() {
       await ensureUnlocked(t('{0} подключается по SSH: «{1}».', who(c), ref));
       const it = resolve(ref);
       if (it.type !== 'ssh') fail(t('«{0}» — не SSH-запись', it.title));
-      await approveRun([it], ['ssh'], 'ssh ' + (it.f.user ? it.f.user + '@' : '') + (it.f.host || ''), c, conn);
+      await approveRun([it], { programs: ['ssh'], key: 'ssh' }, 'ssh ' + (it.f.user ? it.f.user + '@' : '') + (it.f.host || ''), c, conn);
       const added = sshAdd(it, sock);
       audit(c, 'ssh', label(it), added ? t('ключ в ssh-agent на 15 мин') : t('без ключа'));
       return { host: it.f.host || '', user: it.f.user || '', port: it.f.port || '', keyAdded: added, title: it.title };
@@ -564,7 +594,10 @@ async function runAgent() {
     async run({ refs, envmap, cmd, cwd, env, sock, shell, stdin }, c, conn) {
       await ensureUnlocked(t('{0} запускает команду с секретами: {1}.', who(c), cmd[0]));
       const its = refs.map(resolve);
-      await approveRun(its, programsOf(cmd, shell), shell ? cmd[0] : cmd.join(' '), c, conn);
+      // окружение команды — от клиента, но без переменных, через которые оболочка или программа выполнит чужой код
+      env = cleanEnv(env);
+      const an = analyze(cmd, shell, { env, cwd });
+      await approveRun(its, an, shell ? cmd[0] : cmd.join(' '), c, conn);
       const senv = {};
       for (const it of its) {
         Object.assign(senv, secretEnv(it, {}));
@@ -581,7 +614,10 @@ async function runAgent() {
       return await new Promise((res) => {
         const fullEnv = { ...env, ...senv };
         if (sock || env.SSH_AUTH_SOCK) fullEnv.SSH_AUTH_SOCK = sock || env.SSH_AUTH_SOCK;
-        const [bin, argv, extra] = shell ? [String(cmd[0]), [], { shell: true }] : sys.resolveSpawn(cmd[0], cmd.slice(1), fullEnv);
+        // запускается именно тот файл, что одобрен (имя для программы — прежнее)
+        const exe = !shell && !sys.WIN && an.programs.length === 1 && !an.programs[0].startsWith('?') && an.programs[0];
+        const [bin, argv, extra] = shell ? [String(cmd[0]), [], { shell: true }]
+          : exe && path.basename(exe) !== 'env' && !an.exact ? [exe, cmd.slice(1), { argv0: cmd[0] }] : sys.resolveSpawn(cmd[0], cmd.slice(1), fullEnv);
         // своя группа процессов (Windows — дерево): клиент пропал (Ctrl+C, закрыли терминал, MCP-клиент вышел) — гасим всё
         const child = spawn(bin, argv, { cwd, env: fullEnv, stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true, detached: !sys.WIN, ...extra });
         // ввод клиента (не TTY: cat dump.sql | keyhandoff run DB -- psql) — построчными сообщениями по тому же соединению
@@ -594,7 +630,7 @@ async function runAgent() {
           send(conn, { type: 'want-input' });
         }
         let finished = false;
-        const killTree = () => {
+        const killTree = (now) => {
           if (finished || !child.pid) return;
           const kill = (sig) => {
             try {
@@ -602,23 +638,28 @@ async function runAgent() {
               else process.kill(-child.pid, sig);
             } catch {}
           };
+          if (now === true) return kill('SIGKILL');
           kill('SIGTERM');
           setTimeout(() => { if (!finished) kill('SIGKILL'); }, 3000).unref();
         };
         conn.once('close', killTree);
+        running.add(killTree); // svyazka stop / выход агента гасит и запущенные команды
         // вывод — через Redactor: значения и их кодировки → •••, хвост придерживается до следующей порции
         const pipe = (stream, type) => {
           const r = new Redactor(secrets);
           stream.setEncoding('utf8');
           let timer = null;
-          const emit = (out) => { if (out) send(conn, { type, data: out }); };
+          const emit = (out) => {
+            if (out === BROKEN) out = '\n' + t('[Связка: дальнейший вывод скрыт — сбой очистки от секретов]') + '\n';
+            if (out) send(conn, { type, data: out });
+          };
           stream.on('data', (d) => { emit(r.push(d)); clearTimeout(timer); timer = setTimeout(() => emit(r.idle()), 300); });
           stream.on('end', () => { clearTimeout(timer); emit(r.end()); });
         };
         pipe(child.stdout, 'out');
         pipe(child.stderr, 'err');
         child.on('error', (e) => res({ code: 127, error: t('Не удалось запустить {0}: {1}', cmd[0], e.message) }));
-        child.on('close', (code) => { finished = true; conn.off('close', killTree); setTimeout(() => res({ code: code ?? 1 }), 20); });
+        child.on('close', (code) => { finished = true; running.delete(killTree); conn.off('close', killTree); setTimeout(() => res({ code: code ?? 1 }), 20); });
       });
     },
 
@@ -691,8 +732,7 @@ async function runAgent() {
       }
       if (!core.isVaultBlob(src)) fail(t('Это не файл Связки'));
       const theirs = await openForeign(src, t('Импорт бэкапа {0}.', name));
-      const { data, stats } = core.mergeData(st.data, theirs);
-      st.data = data;
+      const stats = await mergeIn(theirs, name, c);
       await persist();
       audit(c, 'import', name, t('слияние: +{0} ~{1} -{2}', stats.added, stats.updated, stats.removed));
       return t('Объединено: новых {0}, обновлено {1}, удалено {2}', stats.added, stats.updated, stats.removed);
@@ -723,13 +763,15 @@ async function runAgent() {
       for (const f of files) {
         const p = path.join(DIRS, f);
         if (fs.statSync(p).mtimeMs <= last) continue;
-        let blob;
-        try { blob = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { continue; }
-        if (!core.isVaultBlob(blob)) continue;
-        const theirs = await openForeign(blob, t('Синхронизация: файл {0}.', f));
-        const { data, stats } = core.mergeData(st.data, theirs);
-        st.data = data;
-        lines.push(t('← {0}: новых {1}, обновлено {2}, удалено {3}', f, stats.added, stats.updated, stats.removed));
+        // один плохой файл (чужой пароль, испорчен, отказ) не срывает весь sync
+        try {
+          const blob = JSON.parse(fs.readFileSync(p, 'utf8'));
+          if (!core.isVaultBlob(blob)) continue;
+          const theirs = await openForeign(blob, t('Синхронизация: файл {0}.', f));
+          const stats = await mergeIn(theirs, f, c);
+          lines.push(t('← {0}: новых {1}, обновлено {2}, удалено {3}', f, stats.added, stats.updated, stats.removed)
+            + (stats.pendingDeletes.length ? ' ' + t('(не удалено без подтверждения: {0})', stats.pendingDeletes.length) : ''));
+        } catch (e) { lines.push(t('⚠ {0} пропущен: {1}', f, e.message)); }
       }
       const placeholders = fs.readdirSync(DIRS).filter((f) => f.endsWith('.json.icloud'));
       if (placeholders.length) lines.push(t('⚠ Ещё не скачаны из iCloud: {0} — откройте папку в Finder и повторите', placeholders.join(', ')));
@@ -742,29 +784,59 @@ async function runAgent() {
       return lines.join('\n') + '\n' + t('На другом компьютере с той же папкой: svyazka sync — изменения сольются.');
     },
 
-    async ui(a, c) {
+    // Адрес окна с одноразовым кодом получает только приложение Связки (Mac); остальным агент сам открывает окно в браузере —
+    // так код не попадает в руки агента-нейросети, а использованный код больше не действует.
+    async ui(a, c, conn) {
       if (!ui) ui = await startUI();
+      const url = ui.issue() + '&lang=' + i18n.lang();
+      if (a.print) {
+        if (!conn?.peer?.app) fail(t('Адрес окна выдаётся только приложению Связки. Открыть окно: svyazka ui'));
+        audit(c, 'ui');
+        return { url };
+      }
       audit(c, 'ui');
-      return { url: ui.url + '&lang=' + i18n.lang() };
+      // тестовый режим: окно не открываем, адрес — в файл для проверки
+      if (TEST) fs.writeFileSync(path.join(DIR, 'test-opened-url'), url); else sys.openUrl(url);
+      return { opened: true };
     },
     async log({ n }) {
       try { return fs.readFileSync(LOG, 'utf8').trim().split('\n').slice(-(n || 30)).join('\n'); } catch { return t('Журнал пуст'); }
     },
   };
 
+  // Окно: адрес с одноразовым кодом (2 минуты) → POST /api/session меняет его на ключ сеанса. Ключи сеансов живут, пока
+  // работает агент. /api/unlock отдаёт ключ хранилища только после Touch ID / пароля; неверные пароли — с растущей паузой.
   function startUI() {
-    const token = core.b64e(core.rand(24)).replace(/[+/=]/g, '');
+    const code = () => core.b64e(core.rand(24)).replace(/[+/=]/g, '');
+    const boots = new Map(), sessions = new Set();
+    let fails = 0, blockedUntil = 0;
+    const authed = (req) => sessions.has(req.headers['x-svyazka-token']);
+    const SEC = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "frame-ancestors 'none'",
+      'Cross-Origin-Resource-Policy': 'same-origin', 'Referrer-Policy': 'no-referrer' };
     const allow = new Set(['/index.html', '/app.js', '/core.js', '/i18n.js', '/importers.js', '/lang/en-app.js', '/lang/en-cli.js', '/styles.css', '/icons/icon.svg', '/icons/icon-512.png']);
     const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
     return new Promise((res, rej) => {
       const srv = http.createServer((req, rsp) => {
+        for (const [k, v] of Object.entries(SEC)) rsp.setHeader(k, v);
         const host = req.headers.host || '';
         if (host !== `127.0.0.1:${srv.address().port}`) { rsp.writeHead(403); return rsp.end(); }
+        // запросы с чужих сайтов (браузер помечает их сам) — отказ
+        const site = req.headers['sec-fetch-site'];
+        if (site && site !== 'same-origin' && site !== 'none') { rsp.writeHead(403); return rsp.end(); }
         const url = new URL(req.url, 'http://x');
         applyLang();
+        if (url.pathname === '/api/session') {
+          const b = req.headers['x-svyazka-boot'], exp = boots.get(b);
+          boots.delete(b);
+          if (req.method !== 'POST' || !exp || exp < Date.now()) { rsp.writeHead(403); return rsp.end(); }
+          const s = code();
+          sessions.add(s);
+          rsp.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          return rsp.end(JSON.stringify({ session: s }));
+        }
         // язык из настроек окна: { lang: 'ru' | 'en' } → config.json (тот же, что svyazka config lang)
         if (url.pathname === '/api/lang') {
-          if (req.headers['x-svyazka-token'] !== token || req.method !== 'POST') { rsp.writeHead(403); return rsp.end(); }
+          if (!authed(req) || req.method !== 'POST') { rsp.writeHead(403); return rsp.end(); }
           let body = '';
           req.setEncoding('utf8');
           req.on('data', (d) => { body += d; if (body.length > 256) req.destroy(); });
@@ -779,7 +851,7 @@ async function runAgent() {
           return;
         }
         if (url.pathname === '/api/unlock' || url.pathname === '/api/lock') {
-          if (req.headers['x-svyazka-token'] !== token || req.method !== 'POST') { rsp.writeHead(403); return rsp.end(); }
+          if (!authed(req) || req.method !== 'POST') { rsp.writeHead(403); return rsp.end(); }
           if (url.pathname === '/api/lock') { lockNow(); audit(t('приложение'), 'lock'); rsp.writeHead(204); return rsp.end(); }
           let body = '';
           req.setEncoding('utf8');
@@ -791,6 +863,7 @@ async function runAgent() {
             // Окно приложения всегда требует владельца: отпечаток или верный мастер-пароль — даже если агент уже открыт.
             try {
               const byPassword = typeof a.password === 'string';
+              if (byPassword && Date.now() < blockedUntil) fail(t('Слишком много неверных паролей — подождите {0} с', Math.ceil((blockedUntil - Date.now()) / 1000)), 'RATE');
               if (st.key) {
                 await reload();
                 if (byPassword) {
@@ -812,14 +885,19 @@ async function runAgent() {
                   if (raw.length !== st.raw.length || !raw.every((b, i) => b === st.raw[i])) fail(t('Неверный мастер-пароль'), 'BAD_PASSWORD');
                 }
               }
+              fails = 0;
               audit(t('приложение'), 'unlock', '', byPassword ? t('паролем') : sys.verifyName());
               json(200, { raw: core.b64e(st.raw), salt: st.saltB64, iter: st.iter, verify: sys.verifyName() });
-            } catch (e) { json(401, { code: e.code || 'ERROR', error: e.message }); }
+            } catch (e) {
+              // после 5 неверных паролей — пауза 30 с, дальше вдвое дольше (до 15 минут)
+              if (e.code === 'BAD_PASSWORD' && ++fails >= 5) blockedUntil = Date.now() + Math.min(30e3 * 2 ** (fails - 5), 15 * 60e3);
+              json(401, { code: e.code || 'ERROR', error: e.message });
+            }
           });
           return;
         }
         if (url.pathname === '/api/vault') {
-          if (req.headers['x-svyazka-token'] !== token) { rsp.writeHead(403); return rsp.end(); }
+          if (!authed(req)) { rsp.writeHead(403); return rsp.end(); }
           if (req.method === 'GET') {
             const text = readVault();
             rsp.writeHead(text ? 200 : 204, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -831,6 +909,8 @@ async function runAgent() {
             req.on('data', (d) => { body += d; if (body.length > 16e6) req.destroy(); });
             req.on('end', () => {
               try { if (!core.isVaultBlob(JSON.parse(body))) throw 0; } catch { rsp.writeHead(400); return rsp.end(); }
+              // прежняя версия файла — рядом (vault.json.bak): одна ошибка окна не теряет хранилище
+              try { if (fs.existsSync(VAULT)) fs.copyFileSync(VAULT, VAULT + '.bak'); } catch {}
               writeText(VAULT, body);
               rsp.writeHead(204); rsp.end();
             });
@@ -855,7 +935,15 @@ async function runAgent() {
       const done = () => {
         const port = srv.address().port;
         if (port !== saved) writeJSON(STATE, { ...readJSON(STATE), uiPort: port });
-        res({ url: `http://127.0.0.1:${port}/?t=${token}` });
+        res({
+          issue() {
+            const now = Date.now();
+            for (const [k, v] of boots) if (v < now) boots.delete(k);
+            const b = code();
+            boots.set(b, now + 120e3);
+            return `http://127.0.0.1:${port}/?t=${b}`;
+          },
+        });
       };
       srv.once('error', (e) => {
         if (saved && e.code === 'EADDRINUSE') { srv.once('error', rej); srv.listen(0, '127.0.0.1', done); }
@@ -865,6 +953,18 @@ async function runAgent() {
     });
   }
 
+  // Окно Связки на Mac — ему (и только ему) агент отдаёт адрес интерфейса по `ui --print`
+  const APP_EXE = sys.MAC ? path.join(HOME, 'Applications', 'Связка.app', 'Contents', 'MacOS', 'Svyazka') : null;
+  async function peerOf(conn) {
+    // тестовый режим (не входит в релиз): кем считать собеседника — задаёт проверка
+    if (TEST && process.env.SVYAZKA_TEST_PEER) {
+      const kind = process.env.SVYAZKA_TEST_PEER;
+      return { pid: 0, kind: kind === 'app' ? 'unknown' : kind, agent: kind === 'agent' ? 'Claude' : null, app: kind === 'app', chain: [] };
+    }
+    try { return await sys.identifyPeer(conn, { appExe: APP_EXE }); } catch { return null; }
+  }
+
+  const running = new Set(); // запущенные команды run: функции, гасящие их группу процессов
   const server = net.createServer((conn) => {
     let buf = '';
     conn.setEncoding('utf8');
@@ -890,11 +990,16 @@ async function runAgent() {
       const op = ops[req.op];
       try {
         if (!op) fail(t('Неизвестная операция {0}', req.op));
-        // кто спрашивает — со слов клиента, только для журнала и текста окон: Claude, Codex, «MCP: <клиент>» или терминал
-        const mcp = typeof req.caller === 'string' && /^MCP: [\p{L}\p{N} ._-]{1,40}$/u.test(req.caller);
-        const who = ['Claude', 'Codex'].includes(req.caller) || mcp ? req.caller : t('терминал');
-        // агент — Claude, Codex, MCP-клиент или вызов без терминала (так работают инструменты агентов); человек — терминал с TTY
-        conn.isAgent = who !== t('терминал') || req.tty !== true;
+        // Кто спрашивает — решает агент Связки по процессу на том конце сокета (ядро называет его PID), не по словам клиента.
+        // Человек — процесс в окне терминала без программы агента среди предков; всё остальное (и Windows, где процесс
+        // не определить) — агент: для него действуют одобрение программ и Touch ID.
+        conn.peer = await peerOf(conn);
+        const mcp = typeof req.caller === 'string' && /^MCP: [\p{L}\p{N} ._-]{1,40}$/u.test(req.caller) ? req.caller : null;
+        const human = conn.peer?.kind === 'human';
+        // название — для журнала и окон; «терминал» пишется только для проверенного человека
+        const who = human ? t('терминал') : mcp || conn.peer?.agent
+          || (!conn.peer && ['Claude', 'Codex'].includes(req.caller) ? req.caller : t('программа'));
+        conn.isAgent = !human;
         const result = await answers.run({ ...(req.answers || {}) }, () => op(req.args || {}, who, conn));
         send(conn, { type: 'done', ok: true, result });
       } catch (e) {
@@ -910,11 +1015,24 @@ async function runAgent() {
   }
   function cleanupExit() {
     try { sys.WIN ? fs.unlinkSync(AGENT_FILE) : fs.unlinkSync(SOCK); } catch {}
+    for (const k of running) k(true);
     process.exit(0);
   }
   process.on('exit', () => { try { if (fs.readFileSync(LOCK, 'utf8') === String(process.pid)) fs.unlinkSync(LOCK); } catch {} });
   process.on('SIGTERM', cleanupExit);
   process.on('SIGINT', cleanupExit);
+}
+
+// Одна строка для окна подтверждения: без переводов строк, управляющих и невидимых символов (bidi), не длиннее max
+function oneLine(s, max = 300) {
+  const v = String(s ?? '').replace(/\r?\n/g, ' ⏎ ').replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').replace(/\s{2,}/g, ' ').trim();
+  return v.length > max ? v.slice(0, max - 1) + '…' : v;
+}
+
+// выйти, когда весь вывод дошёл до получателя (process.exit сразу обрезал бы вывод в трубу на ~64 КБ)
+function exitFlushed(code) {
+  process.exitCode = code;
+  process.stdout.write('', () => process.stderr.write('', () => process.exit(code)));
 }
 
 function send(conn, msg) { if (!conn.destroyed) conn.write(JSON.stringify(msg) + '\n'); }
@@ -1216,7 +1334,7 @@ async function main() {
       if (!refs.length) fail(t('Укажите запись'));
       const r = await call('run', { refs: refs.length > 1 ? refs : [refs.join(' ')], envmap, cmd: command, cwd: process.cwd(), env: process.env, sock: process.env.SSH_AUTH_SOCK, stdin: !process.stdin.isTTY });
       if (r.error) console.error(r.error);
-      return process.exit(r.code);
+      return exitFlushed(r.code);
     }
     case 'approvals': {
       if (args[0] === 'revoke') {
@@ -1253,7 +1371,7 @@ async function main() {
       try { const j = JSON.parse(text); isOurs = core.isVaultBlob(j) || core.isPlainImport(j); } catch {}
       if (!isOurs) {
         let conv;
-        try { conv = await foreign.convertForeign(new Uint8Array(bytes), path.basename(file), { inflateRaw: (u8) => zlib.inflateRawSync(u8), browserName: t('Браузер') }); }
+        try { conv = await foreign.convertForeign(new Uint8Array(bytes), path.basename(file), { inflateRaw: (u8, o) => zlib.inflateRawSync(u8, o), browserName: t('Браузер') }); }
         catch (e) { fail(e.message === 'BW_ENCRYPTED' ? t('Это зашифрованный экспорт Bitwarden — выгрузите заново в формате «.json» без пароля') : t('Не удалось прочитать файл: {0}', e.message)); }
         if (!conv) fail(t('Не узнаю формат. Поддерживаются: бэкап Связки, IMPORT.md, Bitwarden (.json, .csv), 1Password (.1pux, .csv), KeePassXC (.csv), Chrome / Edge / Firefox / Safari (.csv)'));
         text = JSON.stringify(conv.data);
@@ -1322,9 +1440,8 @@ async function main() {
           sys.QUICK ? (c.quickUnlock ? t('включено') : t('выключено')) : t('недоступно на этой системе'))));
     }
     case 'ui': {
-      const r = await call('ui');
-      if (args.includes('--print')) return console.log(r.url);
-      sys.openUrl(r.url);
+      const r = await call('ui', { print: args.includes('--print') });
+      if (r.url) return console.log(r.url);
       return console.log(t('Интерфейс открыт в браузере (адрес работает только на этом компьютере, пока запущен агент)'));
     }
     case 'update': {
@@ -1346,6 +1463,8 @@ async function main() {
           : t('Установлена последняя версия: {0}', version)));
       }
       if (!available) return console.log(t('Установлена последняя версия: {0}', version));
+      // тестовый адрес релизов ставит только во временную «домашнюю» папку — не поверх настоящей установки
+      if (opts.base && !sys.testDirAllowed(HOME)) fail('test release: HOME must be a temporary folder');
       if (path.resolve(WEBROOT) !== path.join(HOME, '.svyazka', 'app') && !TEST) {
         fail(t('Связка установлена из клона git ({0}) — обновите её через git pull', WEBROOT));
       }

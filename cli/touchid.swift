@@ -12,6 +12,7 @@
 import Foundation
 import LocalAuthentication
 import Security
+import Darwin
 
 let service = "Svyazka"
 let args = Array(CommandLine.arguments.dropFirst())
@@ -52,11 +53,27 @@ func store(_ account: String) -> Int32 {
   return SecItemAdd(q as CFDictionary, nil) == errSecSuccess ? 0 : 2
 }
 
+// Кто запустил помощника: имя файла родительского процесса (у Связки — node)
+func parentName() -> String {
+  var buf = [CChar](repeating: 0, count: 4096)
+  let n = proc_pidpath(getppid(), &buf, UInt32(buf.count))
+  return n > 0 ? URL(fileURLWithPath: String(cString: buf)).lastPathComponent : "?"
+}
+
+// Причина в окне Touch ID при выдаче ключа — всегда со словами помощника и именем вызвавшей программы:
+// текст от вызывающего (любая программа может запустить помощника) идёт только после них, одной короткой строкой.
+func loadReason(_ reason: String) -> String {
+  let ru = (Locale.preferredLanguages.first ?? "").hasPrefix("ru")
+  let clean = String(reason.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || (0x200B...0x206F).contains($0.value) ? " " : Character($0) }).prefix(160)
+  let who = parentName()
+  return ru ? "выдать ключ хранилища Связки программе «\(who)». \(clean)" : "give the Keyhandoff vault key to “\(who)”. \(clean)"
+}
+
 func load(_ account: String, _ reason: String) -> Int32 {
   var probe = query(account)
   probe[kSecReturnAttributes as String] = true
   guard SecItemCopyMatching(probe as CFDictionary, nil) == errSecSuccess else { return 3 }
-  let v = verify(reason)
+  let v = verify(loadReason(reason))
   guard v == 0 else { return v }
   var q = query(account)
   q[kSecReturnData as String] = true

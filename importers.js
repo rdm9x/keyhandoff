@@ -43,7 +43,12 @@ function records(rows) {
 
 /* ───────── zip (.1pux) ───────── */
 
-// Найти файл в zip по имени и распаковать. inflateRaw(u8) → Promise<u8> | u8.
+// Защита от zip-бомбы: экспорт менеджера паролей — мегабайты, не сотни.
+export const ZIP_MAX_OUT = 64 * 1024 * 1024, ZIP_MAX_ENTRIES = 10000;
+
+// Найти файл в zip по имени и распаковать. inflateRaw(u8, { maxOutputLength }) → Promise<u8> | u8;
+// inflateRaw должен сам остановиться на maxOutputLength (zlib.inflateRawSync(u8, opts) так и делает) —
+// иначе файл в 200 КБ успеет развернуться в гигабайты до проверки ниже.
 export async function unzipFile(u8, name, inflateRaw) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   let eocd = -1;
@@ -51,17 +56,26 @@ export async function unzipFile(u8, name, inflateRaw) {
   if (eocd < 0) throw new Error('zip');
   let p = dv.getUint32(eocd + 16, true);
   const n = dv.getUint16(eocd + 10, true);
+  if (n > ZIP_MAX_ENTRIES) throw new Error('ZIP_TOO_BIG');
   for (let k = 0; k < n; k++) {
     if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('zip');
-    const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true);
+    const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true), outSize = dv.getUint32(p + 24, true);
     const nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
     const off = dv.getUint32(p + 42, true);
     const fname = dec.decode(u8.subarray(p + 46, p + 46 + nl));
     if (fname === name) {
       const start = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true);
       const raw = u8.subarray(start, start + size);
+      if (outSize > ZIP_MAX_OUT || raw.length > ZIP_MAX_OUT) throw new Error('ZIP_TOO_BIG');
       if (method === 0) return raw;
-      if (method === 8) return new Uint8Array(await inflateRaw(raw));
+      if (method === 8) {
+        // размер в заголовке может врать — ограничение передаём распаковщику и проверяем результат
+        let out;
+        try { out = new Uint8Array(await inflateRaw(raw, { maxOutputLength: ZIP_MAX_OUT })); }
+        catch (e) { throw /larger than|too large|maxOutputLength|ZIP_TOO_BIG/i.test(e?.message + ' ' + e?.code) ? new Error('ZIP_TOO_BIG') : e; }
+        if (out.length > ZIP_MAX_OUT) throw new Error('ZIP_TOO_BIG');
+        return out;
+      }
       throw new Error('zip method ' + method);
     }
     p += 46 + nl + el + cl;

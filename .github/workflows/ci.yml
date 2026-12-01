@@ -37,9 +37,13 @@ jobs:
           test -x "$HOME/Applications/Связка.app/Contents/MacOS/Svyazka"
           codesign -v "$HOME/Applications/Связка.app"
           "$HOME/.local/bin/svyazka" help | head -1
-          export SVYAZKA_HOME=$(mktemp -d) SVYAZKA_TEST=1 SVYAZKA_TEST_PASSWORD=ci-pass-123 SVYAZKA_TEST_CONFIRM=1
-          "$HOME/.local/bin/svyazka" init && "$HOME/.local/bin/svyazka" add password CI --shelf Test --login ci --password gen
-          "$HOME/.local/bin/svyazka" ls Test && "$HOME/.local/bin/svyazka" stop
+          # в архиве релиза нет тестового режима: пароль из переменной не принимается
+          export SVYAZKA_HOME=$(mktemp -d) SVYAZKA_NO_GUI=1 SVYAZKA_TEST=1 SVYAZKA_TEST_PASSWORD=ci-pass-123 SVYAZKA_TEST_CONFIRM=1
+          test ! -d "$HOME/.svyazka/app/test"
+          ! "$HOME/.local/bin/svyazka" init </dev/null
+          test ! -f "$SVYAZKA_HOME/vault.json"
+          "$HOME/.local/bin/svyazka" status </dev/null | grep -q init
+          "$HOME/.local/bin/svyazka" stop
       - name: Install on Linux (install.sh) and smoke-test
         if: runner.os == 'Linux'
         run: |
@@ -60,9 +64,13 @@ jobs:
           export HOME="$(mktemp -d)" SVYAZKA_RELEASE_URL="file://$PWD/dist" SVYAZKA_NODE=download
           (cd "$HOME" && sh < "$GITHUB_WORKSPACE/install.sh")
           grep -q '.svyazka/node/bin/node' "$HOME/.local/bin/svyazka"
-          export SVYAZKA_HOME=$(mktemp -d) SVYAZKA_TEST=1 SVYAZKA_TEST_PASSWORD=ci-pass-123 SVYAZKA_TEST_CONFIRM=1
-          "$HOME/.local/bin/svyazka" init && "$HOME/.local/bin/svyazka" add password CI --shelf Test --login ci --password gen
-          "$HOME/.local/bin/svyazka" ls Test && "$HOME/.local/bin/svyazka" stop
+          # в архиве релиза нет тестового режима: пароль из переменной не принимается
+          export SVYAZKA_HOME=$(mktemp -d) SVYAZKA_NO_GUI=1 SVYAZKA_TEST=1 SVYAZKA_TEST_PASSWORD=ci-pass-123 SVYAZKA_TEST_CONFIRM=1
+          test ! -d "$HOME/.svyazka/app/test"
+          ! "$HOME/.local/bin/svyazka" init </dev/null
+          test ! -f "$SVYAZKA_HOME/vault.json"
+          "$HOME/.local/bin/svyazka" status </dev/null | grep -q init
+          "$HOME/.local/bin/svyazka" stop
       - name: Install on Windows (install.ps1) and smoke-test
         if: runner.os == 'Windows'
         shell: pwsh

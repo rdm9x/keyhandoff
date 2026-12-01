@@ -61,8 +61,11 @@ for (const t of targets) {
   const base = strip(old).replace(/\s+$/, '');
   const next = mode === 'remove' ? (base ? base + '\n' : '') : (base ? base + '\n\n' : '') + BLOCK + '\n';
   if (next === old) { console.log(en ? `· ${t.name}: unchanged (${t.file})` : `· ${t.name}: без изменений (${t.file})`); continue; }
-  if (old) fs.copyFileSync(t.file, t.file + '.bak-svyazka');
-  fs.writeFileSync(t.file, next);
+  // копия — только первая (не затираем исходный файл пользователя повторными установками); запись — атомарно
+  if (old && !fs.existsSync(t.file + '.bak-svyazka')) fs.copyFileSync(t.file, t.file + '.bak-svyazka');
+  const tmp = t.file + '.tmp-svyazka';
+  fs.writeFileSync(tmp, next);
+  fs.renameSync(tmp, t.file);
   console.log(en
     ? `✓ ${t.name}: ${mode === 'remove' ? 'rule removed from' : 'Keyhandoff rule in'} ${t.file}${old ? ' (backup: .bak-svyazka)' : ''}`
     : `✓ ${t.name}: ${mode === 'remove' ? 'правило убрано из' : 'правило о Связке в'} ${t.file}${old ? ' (копия: .bak-svyazka)' : ''}`);

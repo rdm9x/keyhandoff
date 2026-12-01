@@ -21,7 +21,7 @@ const t = makeT({ en: EN });
   document.title = t('Связка');
 }
 
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 
 const $ = (s, r = document) => r.querySelector(s);
 const app = $('#app');
@@ -87,24 +87,34 @@ let S = null; // { key, salt, iter, data } — существует только
 const ui = { q: '', lastHash: null };
 
 // Хранилище — файл ~/.svyazka/vault.json; страницу и доступ к файлу отдаёт локальный агент svyazka.
-// Ключ доступа агент кладёт в адрес (?t=…), страница сразу убирает его из адресной строки.
+// В адресе (?t=…) — одноразовый код: страница сразу убирает его из адресной строки и меняет у агента на ключ сеанса
+// (живёт в этой вкладке, пока работает агент). Второй раз код не действует.
 const store = (() => {
-  let token = null;
+  let token = null, boot = null;
   try {
-    const q = new URLSearchParams(location.search).get('t');
-    if (q) { sessionStorage.setItem('svyazka.t', q); history.replaceState(null, '', location.pathname + '?lang=' + lang() + location.hash); }
+    boot = new URLSearchParams(location.search).get('t');
+    if (boot) history.replaceState(null, '', location.pathname + '?lang=' + lang() + location.hash);
     token = sessionStorage.getItem('svyazka.t');
   } catch {}
+  async function exchange() {
+    if (!boot) return;
+    const code = boot;
+    boot = null;
+    const r = await fetch('/api/session', { method: 'POST', headers: { 'X-Svyazka-Boot': code }, cache: 'no-store' }).catch(() => null);
+    if (!r?.ok) { if (!token) throw new Error(t('Адрес окна устарел')); return; }
+    token = (await r.json()).session;
+    try { sessionStorage.setItem('svyazka.t', token); } catch {}
+  }
   let cache = null;
   const api = (method, body) => fetch('/api/vault', { method, body, headers: { 'X-Svyazka-Token': token }, cache: 'no-store' });
   return {
-    ready: !!token,
+    ready: !!(token || boot),
     async fetchRemote() {
       const r = await api('GET');
       if (!r.ok) throw new Error(t('агент Связки не отвечает'));
       return r.status === 204 ? null : await r.text();
     },
-    async init() { cache = await this.fetchRemote(); },
+    async init() { await exchange(); cache = await this.fetchRemote(); },
     get: () => cache,
     async set(v) {
       const r = await api('PUT', v);
@@ -135,7 +145,8 @@ async function pullExternal() {
   if (!cur || cur === store.get()) return false;
   try {
     const theirs = await decryptWith(JSON.parse(cur), S.key);
-    S.data = mergeData(S.data, theirs).data;
+    // тот же файл хранилища (тем же ключом) — его удаления свои, применяем сразу
+    S.data = mergeData(S.data, theirs, { applyDeletes: true }).data;
     return true;
   } catch { return false; }
 }
@@ -309,7 +320,7 @@ function accessText(it) {
 
 function top(title, right = '', back = null, cls = '') {
   return `<header class="top ${cls}">
-    ${back ? `<a class="icon-btn glass back" href="${back}" aria-label="${t('Назад')}">${ic(I.back)}</a>` : ''}
+    ${back ? `<a class="icon-btn glass back" href="${esc(back)}" aria-label="${t('Назад')}">${ic(I.back)}</a>` : ''}
     <h1>${title}</h1>
     <div class="top-actions">${right}</div>
   </header>`;
@@ -321,11 +332,11 @@ function row(it, showShelf = false, quick = false) {
   const d = dueOf(it);
   const chip = d && (it.type === 'payment' || d.days <= d.warn) ? dueChip(d) : (it.type === 'payment' && it.f.done ? `<span class="chip green">${t('оплачено')}</span>` : '');
   const sub = [subtitle(it), sh].filter(Boolean).join(' · ');
-  return `<a class="row" href="#/item/${it.id}">
-    <span class="ti t-${it.type}">${ic(I[ty.icon])}</span>
+  return `<a class="row" href="#/item/${esc(it.id)}">
+    <span class="ti t-${esc(it.type)}">${ic(I[ty.icon])}</span>
     <span class="rt"><b>${esc(it.title)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>
     ${chip}
-    ${quick && HAS_QUICK.has(it.type) ? `<button class="mini quick" data-act="copy-access" data-id="${it.id}" aria-label="${t('Скопировать доступ')}">${ic(I.copy)}</button>` : ''}
+    ${quick && HAS_QUICK.has(it.type) ? `<button class="mini quick" data-act="copy-access" data-id="${esc(it.id)}" aria-label="${t('Скопировать доступ')}">${ic(I.copy)}</button>` : ''}
   </a>`;
 }
 
@@ -358,8 +369,8 @@ function viewField(it, f) {
     <div class="fl">${esc(f.l)}</div>
     <div class="fval ${f.mono ? 'mono' : ''} ${f.multi ? 'multi' : ''} ${f.secret ? 'masked' : ''}">${shown}</div>
     <div class="fa">
-      ${f.secret ? `<button class="mini" data-act="reveal" data-id="${it.id}" data-k="${f.k}" aria-label="${t('Показать')}">${ic(I.eye)}</button>` : ''}
-      <button class="mini" data-act="copy" data-id="${it.id}" data-k="${f.k}" aria-label="${t('Скопировать')}">${ic(I.copy)}</button>
+      ${f.secret ? `<button class="mini" data-act="reveal" data-id="${esc(it.id)}" data-k="${f.k}" aria-label="${t('Показать')}">${ic(I.eye)}</button>` : ''}
+      <button class="mini" data-act="copy" data-id="${esc(it.id)}" data-k="${f.k}" aria-label="${t('Скопировать')}">${ic(I.copy)}</button>
     </div>
   </div>`;
 }
@@ -449,7 +460,7 @@ function homeBody(desk = false) {
     html += `<h2 class="sec"><span>${t('Полки')}</span></h2><div class="grid">
       ${shelvesSorted().map((s) => {
         const n = itemsIn(s.id).length;
-        return `<a class="shelf glass" href="#/shelf/${s.id}" style="--c:${esc(s.color)}"><span class="dot"></span><b>${esc(s.name)}</b><small>${nItems(n)}</small></a>`;
+        return `<a class="shelf glass" href="#/shelf/${esc(s.id)}" style="--c:${esc(s.color)}"><span class="dot"></span><b>${esc(s.name)}</b><small>${nItems(n)}</small></a>`;
       }).join('')}
       <a class="shelf glass add" href="#/shelfedit/new">${ic(I.plus)}<small>${t('Новая полка')}</small></a>
     </div>`;
@@ -470,18 +481,18 @@ function vHome() {
 
 function vShelf(s) {
   const items = itemsIn(s.id).sort((a, b) => TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type) || a.title.localeCompare(b.title, locale()));
-  return `${top(`<i class="hdot" style="--c:${esc(s.color)}"></i>${esc(s.name)}`, `<a class="icon-btn glass" href="#/shelfedit/${s.id}" aria-label="${t('Изменить полку')}">${ic(I.edit)}</a>`, '#/')}
+  return `${top(`<i class="hdot" style="--c:${esc(s.color)}"></i>${esc(s.name)}`, `<a class="icon-btn glass" href="#/shelfedit/${esc(s.id)}" aria-label="${t('Изменить полку')}">${ic(I.edit)}</a>`, '#/')}
     ${items.length
       ? `<div class="glass list">${items.map((i) => row(i, false, true)).join('')}</div>`
       : `<div class="glass card empty">${t('Пока пусто.')}<br>${t('Добавьте пароль, SSH-ключ или оплату.')}</div>`}
-    <a class="fab" href="#/new/${s.id}" aria-label="${t('Добавить')}">${ic(I.plus)}</a>`;
+    <a class="fab" href="#/new/${esc(s.id)}" aria-label="${t('Добавить')}">${ic(I.plus)}</a>`;
 }
 
 function vPicker(sid) {
   const s = sid && sid !== '-' && shelf(sid) ? sid : '-';
   return `${top(t('Что добавить?'), '', s !== '-' ? '#/shelf/' + s : '#/')}
     <div class="types">${Object.entries(TYPES).map(([k, ty]) => `
-      <a class="type glass" href="#/new/${s}/${k}">
+      <a class="type glass" href="#/new/${esc(s)}/${k}">
         <span class="ti t-${k}">${ic(I[ty.icon])}</span>
         <span class="rt"><b>${ty.label}</b><small>${ty.desc}</small></span>
       </a>`).join('')}
@@ -509,12 +520,12 @@ function vEdit(it, isNew) {
   const ty = TYPES[it.type];
   const shelves = shelvesSorted();
   const opts = shelves.length
-    ? shelves.map((s) => `<option value="${s.id}" ${s.id === it.shelfId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')
+    ? shelves.map((s) => `<option value="${esc(s.id)}" ${s.id === it.shelfId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')
     : `<option value="__default">${t('Разное')}</option>`;
   return `${top(isNew ? t('Новая запись') : t('Изменить'), '', isNew ? '#/new/' + (it.shelfId || '-') : '#/item/' + it.id)}
-    <form id="f-item" class="stack" data-id="${it.id}" data-new="${isNew ? 1 : ''}" data-type="${it.type}" autocomplete="off">
+    <form id="f-item" class="stack" data-id="${esc(it.id)}" data-new="${isNew ? 1 : ''}" data-type="${esc(it.type)}" autocomplete="off">
       <div class="glass card stack">
-        <div class="tag"><span class="ti sm t-${it.type}">${ic(I[ty.icon])}</span>${ty.label}</div>
+        <div class="tag"><span class="ti sm t-${esc(it.type)}">${ic(I[ty.icon])}</span>${ty.label}</div>
         ${fld({ k: 'title', l: t('Название'), ph: ty.ph, req: 1, cap: 1 }, it.title, 'title')}
         <label class="f"><span>${t('Полка')}</span><select name="shelfId">${opts}<option value="__new">${t('+ Новая полка…')}</option></select></label>
       </div>
@@ -522,7 +533,7 @@ function vEdit(it, isNew) {
         ${it.type === 'payment' ? payFields(it.f) : ty.fields.map((f) => fld(f.k === 'note' || f.k === 'text' || f.k === 'usage' ? { ...f, cap: 1 } : f, it.f[f.k])).join('')}
       </div>
       <button class="btn primary" type="submit">${ic(I.check)} ${t('Сохранить')}</button>
-      ${isNew ? '' : `<button class="btn danger" type="button" data-act="del-item" data-id="${it.id}">${ic(I.trash)} ${t('Удалить запись')}</button>`}
+      ${isNew ? '' : `<button class="btn danger" type="button" data-act="del-item" data-id="${esc(it.id)}">${ic(I.trash)} ${t('Удалить запись')}</button>`}
     </form>`;
 }
 
@@ -538,7 +549,7 @@ function vItem(it) {
         <div class="amount">${esc(fmtMoney(f.amount, f.currency))}<small> / ${periodShort(f.period)}</small></div>
         ${f.done ? `<div class="due-line"><span>${t('Разовый платёж')}</span><span class="chip green">${t('оплачено')}</span></div>`
           : d ? `<div class="due-line"><span>${t('Следующий платёж')} <b>${fmtDate(f.nextDate)}</b></span>${dueChip(d, true)}</div>` : ''}
-        ${!f.done && f.nextDate ? `<button class="btn primary" data-act="paid" data-id="${it.id}">${ic(I.check)} ${t('Оплачено')}${next ? `<small>→ ${fmtDate(next)}</small>` : ''}</button>` : ''}
+        ${!f.done && f.nextDate ? `<button class="btn primary" data-act="paid" data-id="${esc(it.id)}">${ic(I.check)} ${t('Оплачено')}${next ? `<small>→ ${fmtDate(next)}</small>` : ''}</button>` : ''}
       </section>
       <div class="glass list">
         ${staticField(t('Автосписание'), f.autoRenew ? t('Да') : t('Нет'))}
@@ -569,20 +580,20 @@ function vItem(it) {
         return `<div class="fv"><div class="fl">${esc(fd.l)} · ${fmtDateTime(p.at)}</div>
           <div class="fval mono masked">${maskOf(p.v, fd)}</div>
           <div class="fa">
-            <button class="mini" data-act="reveal-past" data-id="${it.id}" data-i="${i}" aria-label="${t('Показать')}">${ic(I.eye)}</button>
-            <button class="mini" data-act="copy-past" data-id="${it.id}" data-i="${i}" aria-label="${t('Скопировать')}">${ic(I.copy)}</button>
-            <button class="pill" data-act="restore-past" data-id="${it.id}" data-i="${i}">${t('Вернуть')}</button>
+            <button class="mini" data-act="reveal-past" data-id="${esc(it.id)}" data-i="${i}" aria-label="${t('Показать')}">${ic(I.eye)}</button>
+            <button class="mini" data-act="copy-past" data-id="${esc(it.id)}" data-i="${i}" aria-label="${t('Скопировать')}">${ic(I.copy)}</button>
+            <button class="pill" data-act="restore-past" data-id="${esc(it.id)}" data-i="${i}">${t('Вернуть')}</button>
           </div></div>`;
-      }).join('')}</div><p class="foot muted">${t('Связка хранит 3 прошлых значения каждого секрета 90 дней. Агенты их не видят.')}</p>`;
+      }).join('')}</div><p class="foot muted">${t('Связка хранит прошлые значения каждого секрета 90 дней. Агенты их не видят.')}</p>`;
     }
   }
-  return `${top('', `<a class="icon-btn glass" href="#/edit/${it.id}" aria-label="${t('Изменить')}">${ic(I.edit)}</a>`, sh ? '#/shelf/' + sh.id : '#/')}
+  return `${top('', `<a class="icon-btn glass" href="#/edit/${esc(it.id)}" aria-label="${t('Изменить')}">${ic(I.edit)}</a>`, sh ? '#/shelf/' + sh.id : '#/')}
     <div class="hero">
-      <span class="ti big t-${it.type}">${ic(I[ty.icon])}</span>
+      <span class="ti big t-${esc(it.type)}">${ic(I[ty.icon])}</span>
       <div><h1>${esc(it.title)}</h1><small class="muted">${ty.label}${sh ? ' · ' + esc(sh.name) : ''}</small></div>
     </div>
     <div class="actions">
-      ${it.type === 'note' && !it.f.text ? '' : `<button class="btn glass" data-act="copy-access" data-id="${it.id}">${ic(I.copy)} ${it.type === 'payment' ? t('Скопировать реквизиты') : it.type === 'note' ? t('Скопировать заметку') : t('Скопировать доступ')}</button>`}
+      ${it.type === 'note' && !it.f.text ? '' : `<button class="btn glass" data-act="copy-access" data-id="${esc(it.id)}">${ic(I.copy)} ${it.type === 'payment' ? t('Скопировать реквизиты') : it.type === 'note' ? t('Скопировать заметку') : t('Скопировать доступ')}</button>`}
     </div>
     ${body}
     <p class="foot muted">${t('Изменено {0}', fmtDateTime(it.updated))}</p>`;
@@ -590,7 +601,7 @@ function vItem(it) {
 
 function vShelfEdit(s, isNew) {
   return `${top(isNew ? t('Новая полка') : t('Полка'), '', isNew ? '#/' : '#/shelf/' + s.id)}
-    <form id="f-shelf" class="stack" data-id="${s.id}" data-new="${isNew ? 1 : ''}">
+    <form id="f-shelf" class="stack" data-id="${esc(s.id)}" data-new="${isNew ? 1 : ''}">
       <div class="glass card stack">
         ${fld({ k: 'name', l: t('Название'), ph: 'Hetzner VPS', req: 1, cap: 1 }, s.name, 'name')}
         <div class="f"><span>${t('Цвет')}</span><div class="swatches">
@@ -598,7 +609,7 @@ function vShelfEdit(s, isNew) {
         </div></div>
       </div>
       <button class="btn primary" type="submit">${ic(I.check)} ${t('Сохранить')}</button>
-      ${isNew ? '' : `<button type="button" class="btn danger" data-act="del-shelf" data-id="${s.id}">${ic(I.trash)} ${t('Удалить полку')}</button>`}
+      ${isNew ? '' : `<button type="button" class="btn danger" data-act="del-shelf" data-id="${esc(s.id)}">${ic(I.trash)} ${t('Удалить полку')}</button>`}
     </form>`;
 }
 
@@ -677,7 +688,7 @@ function vSide(selShelf, nav) {
     </nav>
     <div class="slabel"><span>${t('Полки')}</span><a href="#/shelfedit/new" title="${t('Новая полка')}">${ic(I.plus)}</a></div>
     <nav class="snav shelves">
-      ${shelvesSorted().map((s) => `<a class="sn ${s.id === selShelf ? 'on' : ''}" href="#/shelf/${s.id}"><i class="hdot" style="--c:${esc(s.color)}"></i><span>${esc(s.name)}</span><em>${itemsIn(s.id).length}</em></a>`).join('')
+      ${shelvesSorted().map((s) => `<a class="sn ${s.id === selShelf ? 'on' : ''}" href="#/shelf/${esc(s.id)}"><i class="hdot" style="--c:${esc(s.color)}"></i><span>${esc(s.name)}</span><em>${itemsIn(s.id).length}</em></a>`).join('')
         || `<a class="sn muted" href="#/shelfedit/new"><span>${t('Создайте первую полку')}</span></a>`}
     </nav>
     <div class="sfoot">
@@ -693,8 +704,8 @@ function midShelf(s) {
   const items = itemsIn(s.id).sort((a, b) => TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type) || a.title.localeCompare(b.title, locale()));
   return `<header class="mhead">
       <i class="hdot" style="--c:${esc(s.color)}"></i><h2>${esc(s.name)}</h2><span class="cnt">${items.length}</span>
-      <a class="mini" href="#/shelfedit/${s.id}" title="${t('Изменить полку')}">${ic(I.edit)}</a>
-      <a class="btn-add" href="#/new/${s.id}" title="${t('Новая запись')} (${MOD}N)">${ic(I.plus)}${t('Добавить')}</a>
+      <a class="mini" href="#/shelfedit/${esc(s.id)}" title="${t('Изменить полку')}">${ic(I.edit)}</a>
+      <a class="btn-add" href="#/new/${esc(s.id)}" title="${t('Новая запись')} (${MOD}N)">${ic(I.plus)}${t('Добавить')}</a>
     </header>
     ${items.length ? `<div class="glass list">${items.map((i) => row(i, false, true)).join('')}</div>`
       : `<div class="glass card empty">${t('Пока пусто.')}<br>${t('Добавьте пароль, SSH-ключ или оплату.')}</div>`}`;
@@ -761,7 +772,7 @@ function render() {
     const keep = $('#mid')?.scrollTop || 0;
     const sameMid = ui.lastHash && ui.lastHash.split('/')[1] === hash.split('/')[1];
     app.innerHTML = html;
-    if (ui.selItem) $(`.mid a.row[href="#/item/${ui.selItem}"]`)?.classList.add('sel');
+    if (ui.selItem) $(`.mid a.row[href="#/item/${CSS.escape(ui.selItem)}"]`)?.classList.add('sel');
     if (sameMid || p === 'item' || p === 'edit') $('#mid').scrollTop = keep;
     ui.lastHash = hash;
     return;
@@ -1106,7 +1117,20 @@ async function importBackup() {
 }
 
 // .1pux — zip: распаковка средствами браузера
-const inflateRaw = async (u8) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+// maxOutputLength — защита от zip-бомбы: распаковка обрывается, как только выход превысил предел
+async function inflateRaw(u8, { maxOutputLength = Infinity } = {}) {
+  const reader = new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const parts = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxOutputLength) { reader.cancel().catch(() => {}); throw new Error('ZIP_TOO_BIG'); }
+    parts.push(value);
+  }
+  return new Uint8Array(await new Blob(parts).arrayBuffer());
+}
 
 async function importPlain(src, conv = null) {
   if (!S) return toast(t('Сначала создайте хранилище, затем импорт в Настройках'));

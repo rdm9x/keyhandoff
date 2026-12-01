@@ -27,6 +27,7 @@ export const uid = () => b64e(rand(9)).replace(/[+/=]/g, (c) => ({ '+': '-', '/'
 /* ───────── шифрование ───────── */
 
 export async function deriveKey(pw, salt, iter = ITER) {
+  checkIter(iter);
   const base = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
     { name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' },
@@ -35,13 +36,17 @@ export async function deriveKey(pw, salt, iter = ITER) {
 }
 
 // Формат файла (v2): { app, v, kdf, iter, salt, iv, ct }.
-// Заголовок (app, v, kdf, iter, salt) входит в AAD шифра: подменить параметры незаметно нельзя — расшифровка не пройдёт.
+// Заголовок (метка 'svyazka', v, kdf, iter, salt) входит в AAD шифра: подменить параметры незаметно нельзя — расшифровка не пройдёт.
 export const FORMAT = 2;
-const MIN_ITER = 100000;
+// iter из заголовка чужого файла: снизу — чтобы не ослабили, сверху — чтобы файл не подвесил процессор на часы
+const MIN_ITER = 100000, MAX_ITER = 10000000;
+const iterOk = (n) => Number.isSafeInteger(n) && n >= MIN_ITER && n <= MAX_ITER;
+function checkIter(n) { if (!iterOk(n)) throw new Error(t('Неподдерживаемые параметры шифрования')); }
 const aad = (h) => enc.encode(JSON.stringify(['svyazka', h.v, h.kdf, h.iter, h.salt]));
 
 // Ключ в «сыром» виде (32 байта) — для разблокировки по Touch ID / Windows Hello. Тот же ключ, что deriveKey.
 export async function deriveRaw(pw, salt, iter = ITER) {
+  checkIter(iter);
   const base = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, 256));
 }
@@ -75,7 +80,7 @@ export async function decryptWith(blob, key) {
 function checkBlob(b) {
   if (!isVaultBlob(b)) throw new Error(t('Это не файл Связки'));
   if (b.v > FORMAT) throw new Error(t('Файл из более новой версии Связки — обновите программу'));
-  if (b.kdf !== 'PBKDF2-SHA256' || !(b.iter >= MIN_ITER)) throw new Error(t('Неподдерживаемые параметры шифрования'));
+  if (b.kdf !== 'PBKDF2-SHA256' || !iterOk(b.iter)) throw new Error(t('Неподдерживаемые параметры шифрования'));
 }
 
 export const isVaultBlob = (b) => !!(b && b.app === 'svyazka' && b.ct && b.salt && b.iv);
@@ -92,17 +97,83 @@ export function normAmount(v) {
   return x.replace(/[^\d.]/g, '');
 }
 
+/* ───────── проверка данных из файла ───────── */
+
+// Данные могли прийти из чужого бэкапа или синхронизации — normalize() приводит их к ожидаемому виду.
+// id попадают в HTML окна и в адреса: только /^[A-Za-z0-9_-]{6,32}$/ (uid() даёт 12 таких символов).
+export const isId = (x) => typeof x === 'string' && /^[A-Za-z0-9_-]{6,32}$/.test(x);
+const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const objs = (x) => (Array.isArray(x) ? x.filter(isObj) : []);
+const fin = (x) => (Number.isFinite(x) ? x : undefined);
+const isTime = (x) => Number.isFinite(x) && x >= 0 && x <= 8.64e15; // иначе new Date(x).toISOString() бросает
+const str = (x) => (typeof x === 'string' ? x : Number.isFinite(x) ? String(x) : undefined); // число → строка, объект → нет
+const defined = (o) => { for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k]; return o; };
+
+// Поля записи — строки; у оплат period/anchor/remind — числа, autoRenew/done — да/нет, history — список оплат;
+// past — прошлые значения секретов.
+const NUM_F = new Set(['period', 'anchor', 'remind']), BOOL_F = new Set(['autoRenew', 'done']);
+function cleanFields(f) {
+  const out = {};
+  for (const [k, v] of Object.entries(isObj(f) ? f : {})) {
+    if (k === '__proto__') continue;
+    if (k === 'past') out.past = objs(v).filter((p) => typeof p.k === 'string' && typeof p.v === 'string' && Number.isFinite(p.at)).map((p) => ({ k: p.k, v: p.v, at: p.at }));
+    else if (k === 'history') out.history = objs(v).map((h) => defined({ date: str(h.date), amount: str(h.amount), currency: str(h.currency), due: str(h.due) }));
+    else if (NUM_F.has(k)) { const n = typeof v === 'string' && v.trim() ? +v : v; if (Number.isFinite(n)) out[k] = n; }
+    else if (BOOL_F.has(k)) out[k] = v === true || v === 1 || v === 'true';
+    else if (str(v) !== undefined) out[k] = str(v);
+  }
+  return out;
+}
+
+// Настройки — только известные ключи с допустимыми значениями
+const SETTINGS = {
+  autoLock: (v) => Number.isFinite(v) && v > 0 && v <= 1440,
+  currency: (v) => typeof v === 'string' && /^[A-Z]{3}$/i.test(v),
+  runApproval: (v) => ['off', 'new', 'always'].includes(v),
+};
+
+// Полка «Разное» для записей без полки (имя полки — данные; новая полка получает имя на языке интерфейса)
+function miscShelf(shelves) {
+  let s = shelves.find((x) => x.name === 'Разное' || x.name === t('Разное'));
+  if (!s) shelves.push(s = { id: uid(), name: t('Разное'), color: '#a3aec2', created: Date.now() });
+  return s;
+}
+
 export const newVault = (currency = 'RUB') => normalize({ v: 1, shelves: [], items: [], deleted: [], settings: { autoLock: 5, currency }, meta: { created: Date.now(), lastBackup: 0 } });
 
 export function normalize(d) {
-  d.shelves ||= [];
-  // цвет полки идёт в style — только #rrggbb (данные могли прийти из чужого бэкапа)
-  for (const sh of d.shelves) if (!/^#[0-9a-f]{6}$/i.test(sh.color || '')) sh.color = '#a3aec2';
-  d.items ||= [];
-  d.approvals ||= []; // одобренные человеком пары «запись + программа» для run (см. cli/approval.mjs)
-  d.deleted ||= [];
-  d.settings = { autoLock: 5, currency: 'RUB', ...(d.settings || {}) };
-  d.meta = { created: Date.now(), lastBackup: 0, ...(d.meta || {}) };
+  // неправильный id или повтор → новый; старый id полки запоминаем, чтобы перевесить на новый записи этой полки
+  const fixId = (id, seen, map) => {
+    if (isId(id) && !seen.has(id)) { seen.add(id); return id; }
+    const nu = uid();
+    seen.add(nu);
+    if (map && !isId(id) && !map.has(id)) map.set(id, nu);
+    return nu;
+  };
+  const seenS = new Set(), seenI = new Set(), remap = new Map();
+  d.shelves = objs(d.shelves).map((sh) => defined({
+    id: fixId(sh.id, seenS, remap),
+    name: str(sh.name) ?? t('Разное'),
+    // цвет полки идёт в style — только #rrggbb
+    color: typeof sh.color === 'string' && /^#[0-9a-f]{6}$/i.test(sh.color) ? sh.color : '#a3aec2',
+    created: fin(sh.created), updated: fin(sh.updated),
+  }));
+  // type — только из FIELDS (не '__proto__', 'constructor', …); запись неизвестного типа отбрасывается
+  d.items = objs(d.items).filter((it) => typeof it.type === 'string' && Object.hasOwn(FIELDS, it.type)).map((it) => {
+    let shelfId = remap.has(it.shelfId) ? remap.get(it.shelfId) : it.shelfId;
+    if (!seenS.has(shelfId)) shelfId = miscShelf(d.shelves).id, seenS.add(shelfId);
+    return defined({ id: fixId(it.id, seenI), shelfId, type: it.type, title: str(it.title) ?? '', f: cleanFields(it.f), created: fin(it.created), updated: fin(it.updated) });
+  });
+  // одобренные человеком пары «запись + программа» для run (см. cli/approval.mjs)
+  d.approvals = objs(d.approvals).filter((a) => isId(a.item) && typeof a.programs === 'string' && a.programs.length <= 2000 && isTime(a.at))
+    .map((a) => ({ item: a.item, programs: a.programs, at: a.at }));
+  d.deleted = objs(d.deleted).filter((x) => (x.kind === 'item' || x.kind === 'shelf') && isId(x.id) && Number.isFinite(x.at))
+    .map((x) => ({ kind: x.kind, id: x.id, at: x.at }));
+  const s = isObj(d.settings) ? d.settings : {};
+  d.settings = { autoLock: 5, currency: 'RUB' };
+  for (const [k, ok] of Object.entries(SETTINGS)) if (ok(s[k])) d.settings[k] = s[k];
+  const m = isObj(d.meta) ? d.meta : {};
+  d.meta = { created: fin(m.created) ?? Date.now(), lastBackup: fin(m.lastBackup) ?? 0 };
   return d;
 }
 
@@ -112,23 +183,46 @@ export function tombstone(d, kind, id) {
   d.deleted.push({ kind, id, at: Date.now() });
 }
 
-// Слияние двух хранилищ: по каждой записи побеждает более свежая версия, удаления переносятся.
-// Полки с одинаковым именем, но разными id, склеиваются.
-export function mergeData(local, incoming) {
+// Слияние двух хранилищ: по каждой записи побеждает более свежая версия. Полки с одинаковым именем, но разными id, склеиваются.
+//   mergeData(local, incoming, { applyDeletes = false, now = Date.now() }) → { data, stats }
+//   stats = { added, updated, removed, pendingDeletes: [{ kind: 'item' | 'shelf', id, title }] }
+// Входящему файлу (чужой бэкап, папка sync) доверяем не во всём:
+//  - метки времени больше чем на сутки вперёд считаем нулевыми (самыми старыми): иначе такая версия (или удаление)
+//    побеждала бы всегда — даже «прижатая к сейчас», она снова выигрывала бы у ваших правок при каждом sync;
+//  - его удаления (надгробия) локальных записей и полок без applyDeletes не применяются, а возвращаются в pendingDeletes:
+//    их показывают человеку и, если он согласен, повторяют слияние с { applyDeletes: true }.
+//    Свои надгробия (local.deleted) применяются всегда; удалённое в файле, но отсутствующее у нас, просто не добавляется.
+export function mergeData(local, incoming, { applyDeletes = false, now = Date.now() } = {}) {
   normalize(local);
   normalize(incoming);
-  const stats = { added: 0, updated: 0, removed: 0 };
+  const stats = { added: 0, updated: 0, removed: 0, pendingDeletes: [] };
+  const clamp = (x) => (x > now + 864e5 ? 0 : x);
+  const fix = (x) => defined({ ...x, created: clamp(x.created), updated: clamp(x.updated) });
 
-  const tomb = new Map();
-  for (const x of [...local.deleted, ...incoming.deleted]) {
-    const k = x.kind + ':' + x.id;
-    if (!tomb.has(k) || tomb.get(k).at < x.at) tomb.set(k, x);
-  }
+  const tombs = (list) => {
+    const m = new Map();
+    for (const x of list) { const k = x.kind + ':' + x.id; if (!m.has(k) || m.get(k).at < x.at) m.set(k, x); }
+    return m;
+  };
+  const myTombs = tombs(local.deleted);
+  const theirTombs = tombs(incoming.deleted.map((x) => ({ ...x, at: clamp(x.at) })));
+  const had = new Set([...local.shelves.map((s) => 'shelf:' + s.id), ...local.items.map((i) => 'item:' + i.id)]);
+  const pending = new Set();
+  // удалить ли полку или запись x: true — удалить, false — оставить (возможно, отложив чужое удаление)
+  const gone = (kind, x) => {
+    const k = kind + ':' + x.id, a = myTombs.get(k), b = theirTombs.get(k);
+    if (a && a.at >= stamp(x)) return true;
+    if (!b || b.at < stamp(x)) return false;
+    if (applyDeletes || !had.has(k)) return true;
+    pending.add(k);
+    stats.pendingDeletes.push({ kind, id: x.id, title: kind === 'shelf' ? x.name : x.title });
+    return false;
+  };
 
   // полки
   const shelves = new Map(local.shelves.map((s) => [s.id, s]));
   const remap = new Map();
-  for (const s of incoming.shelves) {
+  for (const s of incoming.shelves.map(fix)) {
     const mine = shelves.get(s.id);
     if (mine) { if (stamp(s) > stamp(mine)) shelves.set(s.id, s); continue; }
     const twin = [...shelves.values()].find((x) => x.name.trim().toLowerCase() === s.name.trim().toLowerCase());
@@ -138,32 +232,30 @@ export function mergeData(local, incoming) {
 
   // записи
   const items = new Map(local.items.map((i) => [i.id, i]));
-  for (const raw of incoming.items) {
+  for (const raw of incoming.items.map(fix)) {
     const i = remap.has(raw.shelfId) ? { ...raw, shelfId: remap.get(raw.shelfId) } : raw;
     const mine = items.get(i.id);
     if (!mine) { items.set(i.id, i); stats.added++; }
     else if (stamp(i) > stamp(mine)) { items.set(i.id, i); stats.updated++; }
   }
 
-  for (const [id, x] of shelves) { const d = tomb.get('shelf:' + id); if (d && d.at >= stamp(x)) shelves.delete(id); }
-  for (const [id, x] of items) { const d = tomb.get('item:' + id); if (d && d.at >= stamp(x)) { items.delete(id); stats.removed++; } }
+  for (const [id, x] of shelves) if (gone('shelf', x)) shelves.delete(id);
+  for (const [id, x] of items) if (gone('item', x)) { items.delete(id); stats.removed++; }
 
-  // записи без полки — на «Разное» (имя полки — данные; новая полка получает имя на языке интерфейса)
-  let orphanShelf = null;
-  for (const i of items.values()) {
-    if (shelves.has(i.shelfId)) continue;
-    orphanShelf ||= [...shelves.values()].find((s) => s.name === 'Разное' || s.name === t('Разное'))
-      || { id: uid(), name: t('Разное'), color: '#a3aec2', created: Date.now() };
-    shelves.set(orphanShelf.id, orphanShelf);
-    i.shelfId = orphanShelf.id;
-  }
+  // записи без полки — на «Разное»
+  const shelfList = [...shelves.values()];
+  for (const i of items.values()) if (!shelves.has(i.shelfId)) i.shelfId = miscShelf(shelfList).id;
 
-  const halfYear = Date.now() - 180 * 864e5;
+  // отложенные чужие удаления не сохраняем — иначе при следующем слиянии они сработали бы как свои
+  const deleted = new Map(theirTombs);
+  for (const k of pending) deleted.delete(k);
+  for (const [k, x] of myTombs) if (!deleted.has(k) || deleted.get(k).at < x.at) deleted.set(k, x);
+  const halfYear = now - 180 * 864e5;
   const data = {
     ...local,
-    shelves: [...shelves.values()],
+    shelves: shelfList,
     items: [...items.values()],
-    deleted: [...tomb.values()].filter((t) => t.at > halfYear),
+    deleted: [...deleted.values()].filter((x) => x.at > halfYear),
     meta: { ...local.meta, lastBackup: Math.max(local.meta.lastBackup || 0, incoming.meta.lastBackup || 0) },
   };
   return { data, stats };
@@ -182,13 +274,20 @@ export const FIELDS = {
 };
 export const SECRET_FIELDS = Object.fromEntries(Object.entries(FIELDS).map(([t, fs]) => [t, fs.filter((f) => f.secret).map((f) => f.k)]));
 
-// Прошлые значения секретов (it.f.past = [{ k, v, at }]): по 3 последних на поле, не старше 90 дней.
+// Прошлые значения секретов (it.f.past = [{ k, v, at }], at — когда значение заменили), не старше 90 дней.
 // Видны только человеку в приложении — агентам (CLI, MCP, run) не отдаются никогда.
-export const PAST_KEEP = 3, PAST_DAYS = 90;
+// Что храним по каждому полю: 2 последних значения + первое значение каждой «серии» замен
+// (серия — замены, идущие с промежутками меньше часа). Значение, которое стояло до серии быстрых set,
+// записывается первым в этой серии — поэтому сколько бы set ни сделали подряд, оно не вытесняется
+// (уходит только через 90 дней). Промежуточные значения внутри серии, кроме 2 последних, отбрасываются.
+export const PAST_KEEP = 2, PAST_DAYS = 90, PAST_GAP = 3600e3;
 export function prunePast(past, now = Date.now()) {
   const fresh = (past || []).filter((p) => p && p.v && now - (p.at || 0) < PAST_DAYS * 864e5).sort((a, b) => b.at - a.at);
-  const per = {};
-  return fresh.filter((p) => (per[p.k] = (per[p.k] || 0) + 1) <= PAST_KEEP);
+  return fresh.filter((p) => {
+    const same = fresh.filter((x) => x.k === p.k); // от новых к старым
+    const i = same.indexOf(p), older = same[i + 1];
+    return i < PAST_KEEP || !older || p.at - older.at >= PAST_GAP;
+  });
 }
 // Перед заменой секретных полей: старые значения — в историю записи
 export function rememberPast(it, next, now = Date.now()) {
@@ -232,7 +331,7 @@ const label = (type) => ({ password: t('Пароль'), ssh: 'SSH', token: t('Т
 
 // Запись из открытого JSON импорта (формат IMPORT.md). null — если пустая или неизвестного типа.
 export function itemFromImport(raw, shelfId, defaultCurrency = 'RUB') {
-  if (!raw || typeof raw !== 'object' || !FIELDS[raw.type]) return null;
+  if (!raw || typeof raw !== 'object' || typeof raw.type !== 'string' || !Object.hasOwn(FIELDS, raw.type)) return null;
   const type = raw.type;
   const s = (v) => (v == null ? '' : String(v).replace(/\r\n/g, '\n').trim());
   const iso = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(s(v)) ? s(v) : '');

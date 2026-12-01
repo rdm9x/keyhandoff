@@ -2,26 +2,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { convertForeign, parseCSV, toCSV, toBitwarden } from '../importers.js';
+import { convertForeign, parseCSV, toCSV, toBitwarden, unzipFile } from '../importers.js';
 import { newVault, planPlainImport } from '../core.js';
 
-const inflateRaw = (u8) => zlib.inflateRawSync(u8);
+const inflateRaw = (u8, opts) => zlib.inflateRawSync(u8, opts);
 const conv = (x, name = '') => convertForeign(typeof x === 'string' ? x : x, name, { inflateRaw });
 const all = (r) => r.data.shelves.flatMap((s) => s.items.map((i) => ({ shelf: s.name, ...i })));
 
 // минимальный zip с одним файлом (deflate) — как .1pux
-function zip(name, text) {
+// declared — размер в заголовках (для проверки zip-бомбы с лживым заголовком)
+function zip(name, text, declared) {
   const data = Buffer.from(text), comp = zlib.deflateRawSync(data), fn = Buffer.from(name);
   const crc = zlib.crc32 ? zlib.crc32(data) : 0;
   const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8);
-  local.writeUInt32LE(crc, 14); local.writeUInt32LE(comp.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(fn.length, 26);
+  local.writeUInt32LE(crc, 14); local.writeUInt32LE(comp.length, 18); local.writeUInt32LE(declared ?? data.length, 22); local.writeUInt16LE(fn.length, 26);
   const cen = Buffer.alloc(46); cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6); cen.writeUInt16LE(8, 10);
-  cen.writeUInt32LE(crc, 16); cen.writeUInt32LE(comp.length, 20); cen.writeUInt32LE(data.length, 24); cen.writeUInt16LE(fn.length, 28); cen.writeUInt32LE(0, 42);
+  cen.writeUInt32LE(crc, 16); cen.writeUInt32LE(comp.length, 20); cen.writeUInt32LE(declared ?? data.length, 24); cen.writeUInt16LE(fn.length, 28); cen.writeUInt32LE(0, 42);
   const body = Buffer.concat([local, fn, comp]);
   const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10);
   end.writeUInt32LE(46 + fn.length, 12); end.writeUInt32LE(body.length, 16);
   return new Uint8Array(Buffer.concat([body, cen, fn, end]));
 }
+
+test('.1pux: zip-бомба не распаковывается (и когда размер в заголовке врёт)', async () => {
+  const bomb = Buffer.alloc(100 * 1024 * 1024); // 100 МБ нулей сжимаются в ~100 КБ
+  await assert.rejects(unzipFile(zip('export.data', bomb), 'export.data', inflateRaw), /ZIP_TOO_BIG/);
+  await assert.rejects(unzipFile(zip('export.data', bomb, 10), 'export.data', inflateRaw), /ZIP_TOO_BIG/);
+  // распаковщик, не знающий maxOutputLength, всё равно не пропустит результат
+  await assert.rejects(unzipFile(zip('export.data', bomb, 10), 'export.data', (u8) => zlib.inflateRawSync(u8)), /ZIP_TOO_BIG/);
+});
 
 test('CSV: кавычки, запятые, переводы строк, BOM', () => {
   assert.deepEqual(parseCSV('﻿a,b,c\r\n"x, y","say ""hi""","line1\nline2"\n'), [['a', 'b', 'c'], ['x, y', 'say "hi"', 'line1\nline2']]);

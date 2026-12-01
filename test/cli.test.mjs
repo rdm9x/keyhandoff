@@ -156,11 +156,18 @@ test('открытие по отпечатку: после пароля ключ
   assert.notEqual(r.status, 0);
 });
 
-test('окно приложения: /api/unlock по отпечатку и паролю, /api/lock', async (t) => {
-  const s = sandbox({ SVYAZKA_TEST_QUICK: '1' }); t.after(s.stop);
-  s.run(['init']);
+// адрес окна (как его получает приложение Связки) → ключ сеанса за одноразовый код
+async function openWindow(s) {
   const url = new URL(s.run(['ui', '--print']).stdout.trim());
-  const tok = url.searchParams.get('t');
+  const r = await fetch(new URL('/api/session', url), { method: 'POST', headers: { 'X-Svyazka-Boot': url.searchParams.get('t') } });
+  assert.equal(r.status, 200);
+  return { url, tok: (await r.json()).session };
+}
+
+test('окно приложения: /api/unlock по отпечатку и паролю, /api/lock', async (t) => {
+  const s = sandbox({ SVYAZKA_TEST_QUICK: '1', SVYAZKA_TEST_PEER: 'app' }); t.after(s.stop);
+  s.run(['init']);
+  const { url, tok } = await openWindow(s);
   const post = (p, body, token = tok) => fetch(new URL(p, url), { method: 'POST', headers: { 'X-Svyazka-Token': token }, body: body && JSON.stringify(body) });
   assert.equal((await post('/api/unlock', {}, 'wrong')).status, 403);
   let r = await post('/api/unlock', {});
@@ -175,11 +182,11 @@ test('окно приложения: /api/unlock по отпечатку и па
 });
 
 test('окно приложения не открывается само, если агент уже открыт', async (t) => {
-  const s = sandbox({ SVYAZKA_TEST_QUICK: '0' }); t.after(s.stop);
+  const s = sandbox({ SVYAZKA_TEST_QUICK: '0', SVYAZKA_TEST_PEER: 'app' }); t.after(s.stop);
   s.run(['init']);
   s.run(['ls']); // агент открыт (как после работы Codex)
-  const url = new URL(s.run(['ui', '--print']).stdout.trim());
-  const post = (body) => fetch(new URL('/api/unlock', url), { method: 'POST', headers: { 'X-Svyazka-Token': url.searchParams.get('t') }, body: JSON.stringify(body) });
+  const { url, tok } = await openWindow(s);
+  const post = (body) => fetch(new URL('/api/unlock', url), { method: 'POST', headers: { 'X-Svyazka-Token': tok }, body: JSON.stringify(body) });
   let r = await post({});
   assert.equal(r.status, 401, 'без отпечатка — нельзя');
   assert.equal((await r.json()).code, 'DENIED');

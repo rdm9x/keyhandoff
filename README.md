@@ -145,8 +145,16 @@ The most common question: “if Claude uses my keys, doesn't it see them?” Not
    is logged (`keyhandoff log`) with who did it — you, Claude, Codex or an MCP client.
 6. **You approve new programs.** The first time an agent runs a program with an item's secrets, you confirm it with
    Touch ID or Windows Hello — once per item and program (`keyhandoff config run-approval off|new|always`,
-   revoke in Settings or with `keyhandoff approvals revoke`). Changing a secret keeps its last 3 values for 90 days —
+   revoke in Settings or with `keyhandoff approvals revoke`). The dialog shows the program's full path and the command.
+   A program is its real file, not its name; for `node -e`, `python -c`, `bash script.sh` only that exact command is
+   approved, and commands that can't be analyzed in advance (`$(…)`, `eval`, `$CMD`, `if`/`for`) are asked every time.
+   Who is calling — an agent or you in a terminal window — Keyhandoff finds out from the OS process tree, not from the
+   command's own words (on Windows every caller counts as an agent). Changing a secret keeps past values for 90 days —
    only you see them, in the app.
+7. **Honest limits.** This guards against an agent's mistakes and casual misuse, not against a hostile program running
+   as you: such a program can open a terminal window of its own, replace an approved program or its config, or edit
+   Keyhandoff itself. Redaction catches a value and its common encodings, not a program that hides it on purpose
+   (`rev`, a file, encryption). Details — [SECURITY.md](SECURITY.md).
 
 ```bash
 keyhandoff ssh "prod/root@vps" -- 'docker ps'                      # key goes to ssh-agent for 15 min, never to disk

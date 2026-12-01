@@ -258,9 +258,10 @@ export default {
   "Агенты ещё ничего не запускали с секретами — разрешения появятся здесь.": "Agents haven’t run anything with secrets yet — approvals will appear here.",
   "Прошлые значения": "Past values",
   "Вернуть": "Restore",
-  "Связка хранит 3 прошлых значения каждого секрета 90 дней. Агенты их не видят.": "Keyhandoff keeps the last 3 values of each secret for 90 days. Agents never see them.",
+  "Связка хранит прошлые значения каждого секрета 90 дней. Агенты их не видят.": "Keyhandoff keeps past values of each secret for 90 days. Agents never see them.",
   "Разрешение отозвано": "Approval revoked",
   "Вернуть прошлое значение?": "Restore the past value?",
   "Текущее значение уйдёт в прошлые — его тоже можно будет вернуть.": "The current value moves to past values — you can restore it too.",
   "Значение возвращено": "Value restored",
+  "Адрес окна устарел": "The window address has expired",
 };
