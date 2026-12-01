@@ -156,6 +156,8 @@ export function normalize(d) {
     name: str(sh.name) ?? t('Разное'),
     // цвет полки идёт в style — только #rrggbb
     color: typeof sh.color === 'string' && /^#[0-9a-f]{6}$/i.test(sh.color) ? sh.color : '#a3aec2',
+    // пространства (следующая версия): не теряем раскладку полок, если хранилище открыла эта версия
+    spaces: Array.isArray(sh.spaces) ? sh.spaces.filter((x) => typeof x === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(x)) : undefined,
     created: fin(sh.created), updated: fin(sh.updated),
   }));
   // type — только из FIELDS (не '__proto__', 'constructor', …); запись неизвестного типа отбрасывается
@@ -167,7 +169,7 @@ export function normalize(d) {
   // одобренные человеком пары «запись + программа» для run (см. cli/approval.mjs)
   d.approvals = objs(d.approvals).filter((a) => isId(a.item) && typeof a.programs === 'string' && a.programs.length <= 2000 && isTime(a.at))
     .map((a) => ({ item: a.item, programs: a.programs, at: a.at }));
-  d.deleted = objs(d.deleted).filter((x) => (x.kind === 'item' || x.kind === 'shelf') && isId(x.id) && Number.isFinite(x.at))
+  d.deleted = objs(d.deleted).filter((x) => ['item', 'shelf', 'space'].includes(x.kind) && isId(x.id) && Number.isFinite(x.at))
     .map((x) => ({ kind: x.kind, id: x.id, at: x.at }));
   const s = isObj(d.settings) ? d.settings : {};
   d.settings = { autoLock: 5, currency: 'RUB' };
