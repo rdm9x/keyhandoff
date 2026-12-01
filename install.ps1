@@ -107,7 +107,7 @@ if (-not $Src -or -not (Test-Path (Join-Path $Src 'cli\svyazka.mjs'))) {
     $node = GetNode
     # свой адрес релизов (проверка установщика) может принести свой ключ; настоящий адрес — только вшитый
     $env:KH_PUB = if ($env:SVYAZKA_RELEASE_URL -and $env:SVYAZKA_RELEASE_PUBKEY) { $env:SVYAZKA_RELEASE_PUBKEY } else { $ReleasePubKey }
-    Set-Content -Path "$t\verify.js" -Encoding ASCII -Value 'const c=require("crypto"),f=require("fs");process.exit(c.verify(null,f.readFileSync(process.argv[2]),process.env.KH_PUB,Buffer.from(f.readFileSync(process.argv[3],"utf8").trim(),"base64"))?0:1)'
+    Set-Content -Path "$t\verify.js" -Encoding ASCII -Value 'const c=require("crypto"),f=require("fs");const k=c.createPublicKey({key:Buffer.from(String(process.env.KH_PUB).replace(/-----[^-]*-----/g,"").replace(/[^A-Za-z0-9+\/=]/g,""),"base64"),format:"der",type:"spki"});process.exit(c.verify(null,f.readFileSync(process.argv[2]),k,Buffer.from(f.readFileSync(process.argv[3],"utf8").trim(),"base64"))?0:1)'
     & $node "$t\verify.js" "$t\SUMS" "$t\SUMS.sig"
     $bad = $LASTEXITCODE
     Remove-Item Env:KH_PUB -ErrorAction SilentlyContinue

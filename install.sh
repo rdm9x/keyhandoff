@@ -56,7 +56,7 @@ bootstrap() {
   # свой адрес релизов (проверка установщика) может принести свой ключ; настоящий адрес — только вшитый
   PUBK="$RELEASE_PUBKEY"
   [ -n "${SVYAZKA_RELEASE_URL:-}" ] && [ -n "${SVYAZKA_RELEASE_PUBKEY:-}" ] && PUBK="$SVYAZKA_RELEASE_PUBKEY"
-  KH_PUB="$PUBK" "$NODE" -e 'const c=require("crypto"),f=require("fs");process.exit(c.verify(null,f.readFileSync(process.argv[1]),process.env.KH_PUB,Buffer.from(f.readFileSync(process.argv[2],"utf8").trim(),"base64"))?0:1)' "$T/SUMS" "$T/SUMS.sig" \
+  KH_PUB="$PUBK" "$NODE" -e 'const c=require("crypto"),f=require("fs");const k=c.createPublicKey({key:Buffer.from(String(process.env.KH_PUB).replace(/-----[^-]*-----/g,"").replace(/[^A-Za-z0-9+\/=]/g,""),"base64"),format:"der",type:"spki"});process.exit(c.verify(null,f.readFileSync(process.argv[1]),k,Buffer.from(f.readFileSync(process.argv[2],"utf8").trim(),"base64"))?0:1)' "$T/SUMS" "$T/SUMS.sig" \
     || die "$(m "Подпись релиза не сходится — не устанавливаю. Сообщите автору Связки." "The release signature does not match — not installing. Please tell the Keyhandoff author.")"
   ok "$(m "подпись релиза проверена" "release signature verified")"
   ZIP="$(grep -o 'svyazka-[0-9][0-9.]*\.zip' "$T/SUMS" | head -1)"
