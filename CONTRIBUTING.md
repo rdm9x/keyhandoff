@@ -53,6 +53,15 @@ svyazka init && svyazka ui
 ## Releases
 
 Bump `VERSION` in `app.js` and `version` in `package.json` (the app's bundle version is taken from `app.js`), add a
-`CHANGELOG.md` section, tag `vX.Y.Z`. The Release workflow builds the universal macOS helper and app into `prebuilt/`,
-packs the zip and publishes it with `install.sh`, `install.ps1`, `SHA256SUMS.txt` and its Ed25519 signature
-`SHA256SUMS.txt.sig` (secret `RELEASE_SIGNING_KEY`; public key `cli/release-key.pub` — `svyazka update` refuses unsigned releases).
+`CHANGELOG.md` section, push, wait for CI, tag `vX.Y.Z` and push the tag. The Release workflow builds the universal
+macOS helper and app into `prebuilt/`, packs the zip and publishes a **draft** release with `install.sh`, `install.ps1`
+and `SHA256SUMS.txt` — without a signature. Then the author, on their own computer:
+
+```bash
+sh tools/sign-release.sh vX.Y.Z
+```
+
+It checks the draft against the git tag, signs `SHA256SUMS.txt` with the private key from the author's Keyhandoff
+(`keyhandoff run`, Touch ID) — public key `cli/release-key.pub`, also embedded in both installers — uploads
+`SHA256SUMS.txt.sig` and publishes the release. `svyazka update` and the one-line installers refuse unsigned releases.
+`CHECK_ONLY=1 sh tools/sign-release.sh vX.Y.Z` only re-checks a published release against its tag.

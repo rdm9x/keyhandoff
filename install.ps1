@@ -31,6 +31,63 @@ function Fetch($url, $out) {
 function Sum($file) { (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLower() }
 function SumFor($sums, $name) { foreach ($l in Get-Content $sums) { $p = $l -split '\s+'; if ($p.Count -ge 2 -and $p[1] -eq $name) { return $p[0].ToLower() } } }
 
+# Открытый ключ подписи релизов (тот же, что cli/release-key.pub): SHA256SUMS.txt релиза подписан автором Связки.
+# Установщик проверяет подпись до того, как распаковать и запустить что-либо из архива.
+$ReleasePubKey = @'
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEARu7NDk3neeV+DT4QewUyUaPyuCkcB5IGf7bTqRy8Lkg=
+-----END PUBLIC KEY-----
+'@
+
+$Dir = Join-Path $HOME '.svyazka'
+$App = Join-Path $Dir 'app'
+$Bin = Join-Path $Dir 'bin'
+
+function NodeOk($p) {
+  if (-not $p -or -not (Test-Path -LiteralPath $p)) { return $false }
+  # по выводу node -v: Windows PowerShell 5.1 теряет кавычки в аргументах программ, node -e с кодом ненадёжен
+  try { $v = [string](& $p -v 2>$null); return ($v -match '^v(\d+)\.') -and ([int]$Matches[1] -ge 20) } catch { return $false }
+}
+# Node.js 20+: из системы или свой в ~\.svyazka\node (скачивается с проверкой суммы)
+function GetNode {
+  New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+  $NodeDir = Join-Path $Dir 'node'
+  $node = $null
+  if ($env:SVYAZKA_NODE -ne 'download') {
+    $c = Get-Command node -ErrorAction SilentlyContinue
+    foreach ($p in @($(if ($c) { $c.Source }), (Join-Path $NodeDir 'node.exe'))) { if (NodeOk $p) { $node = $p; break } }
+  }
+  if ($node) { Ok "Node.js $(& $node -v) — $(M 'есть' 'found') ($node)" }
+  else {
+    # свой Node: последняя версия LTS-ветки, сумма — из SHASUMS256.txt того же выпуска Node
+    $dist = if ($env:SVYAZKA_NODE_DIST) { $env:SVYAZKA_NODE_DIST } else { 'https://nodejs.org/dist/latest-v24.x' }
+    $plat = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'win-arm64' } else { 'win-x64' }
+    $nt = Join-Path ([IO.Path]::GetTempPath()) ('svyazka-node-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $nt | Out-Null
+    try {
+      try { Fetch "$dist/SHASUMS256.txt" "$nt\SUMS" } catch { Die (M "Не удалось скачать Node.js с $dist — проверьте интернет или поставьте Node.js 20+: winget install OpenJS.NodeJS.LTS" "Could not download Node.js from $dist — check the connection or install Node.js 20+: winget install OpenJS.NodeJS.LTS") }
+      $f = First "$nt\SUMS" "node-v[0-9.]*-$plat\.zip"
+      if (-not $f) { Die (M "Не нашёл Node для $plat в $dist" "No Node for $plat in $dist") }
+      $mark = Join-Path $NodeDir '.svyazka-node'
+      if ((Test-Path $mark) -and ((Get-Content $mark -Raw).Trim() -eq $f) -and (NodeOk (Join-Path $NodeDir 'node.exe'))) {
+        $node = Join-Path $NodeDir 'node.exe'
+      } else {
+        Write-Host (M "… Node.js 20+ не найден — скачиваю $f с nodejs.org (~30 МБ, только для Связки)" "… Node.js 20+ not found — downloading $f from nodejs.org (~30 MB, for Keyhandoff only)")
+        Fetch "$dist/$f" "$nt\$f"
+        if ((Sum "$nt\$f") -ne (SumFor "$nt\SUMS" $f)) { Die (M "Контрольная сумма $f не совпала — не устанавливаю" "Checksum of $f does not match — not installing") }
+        Expand-Archive -LiteralPath "$nt\$f" -DestinationPath "$nt\x" -Force
+        if (Test-Path $NodeDir) { Remove-Item -Recurse -Force $NodeDir }
+        Move-Item (Get-ChildItem "$nt\x" | Select-Object -First 1).FullName $NodeDir
+        Set-Content -Path $mark -Value $f -Encoding ASCII
+        $node = Join-Path $NodeDir 'node.exe'
+        if (-not (NodeOk $node)) { Die (M 'Скачанный Node не запускается' 'The downloaded Node does not run') }
+      }
+    } finally { Remove-Item -Recurse -Force $nt -ErrorAction SilentlyContinue }
+    Ok "Node.js $(& $node -v) — $(M 'свой, в ~\.svyazka\node' 'private copy in ~\.svyazka\node')"
+  }
+  return $node
+}
+
 $Src = $PSScriptRoot
 
 # Запуск одной строкой (скачан только install.ps1): скачать последний релиз, проверить сумму, запустить его install.ps1
@@ -46,6 +103,16 @@ if (-not $Src -or -not (Test-Path (Join-Path $Src 'cli\svyazka.mjs'))) {
       $rel = 'https://github.com/rdm9x/svyazka/releases/latest/download'
       Fetch "$rel/SHA256SUMS.txt" "$t\SUMS"
     }
+    try { Fetch "$rel/SHA256SUMS.txt.sig" "$t\SUMS.sig" } catch { Die (M "Не удалось скачать подпись релиза $rel/SHA256SUMS.txt.sig" "Could not download the release signature $rel/SHA256SUMS.txt.sig") }
+    $node = GetNode
+    # свой адрес релизов (проверка установщика) может принести свой ключ; настоящий адрес — только вшитый
+    $env:KH_PUB = if ($env:SVYAZKA_RELEASE_URL -and $env:SVYAZKA_RELEASE_PUBKEY) { $env:SVYAZKA_RELEASE_PUBKEY } else { $ReleasePubKey }
+    Set-Content -Path "$t\verify.js" -Encoding ASCII -Value 'const c=require("crypto"),f=require("fs");process.exit(c.verify(null,f.readFileSync(process.argv[2]),process.env.KH_PUB,Buffer.from(f.readFileSync(process.argv[3],"utf8").trim(),"base64"))?0:1)'
+    & $node "$t\verify.js" "$t\SUMS" "$t\SUMS.sig"
+    $bad = $LASTEXITCODE
+    Remove-Item Env:KH_PUB -ErrorAction SilentlyContinue
+    if ($bad) { Die (M 'Подпись релиза не сходится — не устанавливаю. Сообщите автору Связки.' 'The release signature does not match — not installing. Please tell the Keyhandoff author.') }
+    Ok (M 'подпись релиза проверена' 'release signature verified')
     $zip = First "$t\SUMS" 'svyazka-[0-9][0-9.]*\.zip'
     if (-not $zip) { Die (M 'В SHA256SUMS.txt нет архива Связки' 'No Keyhandoff archive in SHA256SUMS.txt') }
     Fetch "$rel/$zip" "$t\$zip"
@@ -59,50 +126,9 @@ if (-not $Src -or -not (Test-Path (Join-Path $Src 'cli\svyazka.mjs'))) {
   return
 }
 
-$Dir = Join-Path $HOME '.svyazka'
-$App = Join-Path $Dir 'app'
-$Bin = Join-Path $Dir 'bin'
 New-Item -ItemType Directory -Force -Path $Dir, $Bin | Out-Null
 
-function NodeOk($p) {
-  if (-not $p -or -not (Test-Path -LiteralPath $p)) { return $false }
-  # по выводу node -v: Windows PowerShell 5.1 теряет кавычки в аргументах программ, node -e с кодом ненадёжен
-  try { $v = [string](& $p -v 2>$null); return ($v -match '^v(\d+)\.') -and ([int]$Matches[1] -ge 20) } catch { return $false }
-}
-$NodeDir = Join-Path $Dir 'node'
-$node = $null
-if ($env:SVYAZKA_NODE -ne 'download') {
-  $c = Get-Command node -ErrorAction SilentlyContinue
-  foreach ($p in @($(if ($c) { $c.Source }), (Join-Path $NodeDir 'node.exe'))) { if (NodeOk $p) { $node = $p; break } }
-}
-if ($node) { Ok "Node.js $(& $node -v) — $(M 'есть' 'found') ($node)" }
-else {
-  # свой Node: последняя версия LTS-ветки, сумма — из SHASUMS256.txt того же выпуска Node
-  $dist = if ($env:SVYAZKA_NODE_DIST) { $env:SVYAZKA_NODE_DIST } else { 'https://nodejs.org/dist/latest-v24.x' }
-  $plat = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'win-arm64' } else { 'win-x64' }
-  $t = Join-Path ([IO.Path]::GetTempPath()) ('svyazka-node-' + [Guid]::NewGuid().ToString('N'))
-  New-Item -ItemType Directory -Force -Path $t | Out-Null
-  try {
-    try { Fetch "$dist/SHASUMS256.txt" "$t\SUMS" } catch { Die (M "Не удалось скачать Node.js с $dist — проверьте интернет или поставьте Node.js 20+: winget install OpenJS.NodeJS.LTS" "Could not download Node.js from $dist — check the connection or install Node.js 20+: winget install OpenJS.NodeJS.LTS") }
-    $f = First "$t\SUMS" "node-v[0-9.]*-$plat\.zip"
-    if (-not $f) { Die (M "Не нашёл Node для $plat в $dist" "No Node for $plat in $dist") }
-    $mark = Join-Path $NodeDir '.svyazka-node'
-    if ((Test-Path $mark) -and ((Get-Content $mark -Raw).Trim() -eq $f) -and (NodeOk (Join-Path $NodeDir 'node.exe'))) {
-      $node = Join-Path $NodeDir 'node.exe'
-    } else {
-      Write-Host (M "… Node.js 20+ не найден — скачиваю $f с nodejs.org (~30 МБ, только для Связки)" "… Node.js 20+ not found — downloading $f from nodejs.org (~30 MB, for Keyhandoff only)")
-      Fetch "$dist/$f" "$t\$f"
-      if ((Sum "$t\$f") -ne (SumFor "$t\SUMS" $f)) { Die (M "Контрольная сумма $f не совпала — не устанавливаю" "Checksum of $f does not match — not installing") }
-      Expand-Archive -LiteralPath "$t\$f" -DestinationPath "$t\x" -Force
-      if (Test-Path $NodeDir) { Remove-Item -Recurse -Force $NodeDir }
-      Move-Item (Get-ChildItem "$t\x" | Select-Object -First 1).FullName $NodeDir
-      Set-Content -Path $mark -Value $f -Encoding ASCII
-      $node = Join-Path $NodeDir 'node.exe'
-      if (-not (NodeOk $node)) { Die (M 'Скачанный Node не запускается' 'The downloaded Node does not run') }
-    }
-  } finally { Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue }
-  Ok "Node.js $(& $node -v) — $(M 'свой, в ~\.svyazka\node' 'private copy in ~\.svyazka\node')"
-}
+$node = GetNode
 
 # остановить старую версию, если была
 if (Test-Path (Join-Path $App 'cli\svyazka.mjs')) { & $node (Join-Path $App 'cli\svyazka.mjs') stop *> $null }

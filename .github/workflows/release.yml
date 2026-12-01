@@ -8,8 +8,8 @@ jobs:
   release:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - run: node --test 'test/*.test.mjs'
@@ -22,13 +22,12 @@ jobs:
           ARCHS="arm64 x86_64" sh cli/build-mac.sh prebuilt/macos
           lipo -archs prebuilt/macos/svyazka-touchid | grep -q 'x86_64 arm64'
       - run: ./pack.sh
-      - name: Publish release
+      - name: Draft release (signed by the author on their own computer)
         env:
           GH_TOKEN: ${{ github.token }}
-          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           cp install.sh install.ps1 dist/
           (cd dist && shasum -a 256 *.zip install.sh install.ps1 > SHA256SUMS.txt)
-          # подпись для svyazka update: секретный ключ — только в секретах репозитория и в Связке автора
-          RELEASE_SIGNING_KEY="$SIGNING_KEY" node cli/sign-release.mjs dist/SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/install.sh dist/install.ps1 dist/SHA256SUMS.txt dist/SHA256SUMS.txt.sig --title "Keyhandoff $GITHUB_REF_NAME" --notes-file <(sed -n "/^## ${GITHUB_REF_NAME#v}/,/^## /p" CHANGELOG.md | sed '$d')
+          # подписи здесь нет: ключ подписи — только у автора (в Связке). Автор проверяет черновик, подписывает
+          # SHA256SUMS.txt и публикует релиз: sh tools/sign-release.sh $GITHUB_REF_NAME
+          gh release create "$GITHUB_REF_NAME" --draft dist/*.zip dist/install.sh dist/install.ps1 dist/SHA256SUMS.txt --title "Keyhandoff $GITHUB_REF_NAME" --notes-file <(sed -n "/^## ${GITHUB_REF_NAME#v}/,/^## /p" CHANGELOG.md | sed '$d')

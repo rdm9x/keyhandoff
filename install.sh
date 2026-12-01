@@ -33,6 +33,12 @@ die() { printf '✗ %s\n' "$1"; exit 1; }
 sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d' ' -f1; }
 fetch() { curl -fsSL --retry 2 "$1" -o "$2"; }
 
+# Открытый ключ подписи релизов (тот же, что cli/release-key.pub): SHA256SUMS.txt релиза подписан автором Связки.
+# Установщик проверяет подпись до того, как распаковать и запустить что-либо из архива.
+RELEASE_PUBKEY='-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEARu7NDk3neeV+DT4QewUyUaPyuCkcB5IGf7bTqRy8Lkg=
+-----END PUBLIC KEY-----'
+
 # Запуск одной строкой (curl | sh): скачать последний релиз, проверить сумму и запустить его install.sh
 bootstrap() {
   command -v curl >/dev/null 2>&1 || die "$(m "Нужен curl" "curl is required")"
@@ -45,6 +51,14 @@ bootstrap() {
     [ -z "${SVYAZKA_RELEASE_URL:-}" ] && REL="https://github.com/rdm9x/svyazka/releases/latest/download" && fetch "$REL/SHA256SUMS.txt" "$T/SUMS" \
       || die "$(m "Не удалось скачать" "Could not download") $REL/SHA256SUMS.txt"
   fi
+  fetch "$REL/SHA256SUMS.txt.sig" "$T/SUMS.sig" || die "$(m "Не удалось скачать подпись релиза" "Could not download the release signature") $REL/SHA256SUMS.txt.sig"
+  pick_node
+  # свой адрес релизов (проверка установщика) может принести свой ключ; настоящий адрес — только вшитый
+  PUBK="$RELEASE_PUBKEY"
+  [ -n "${SVYAZKA_RELEASE_URL:-}" ] && [ -n "${SVYAZKA_RELEASE_PUBKEY:-}" ] && PUBK="$SVYAZKA_RELEASE_PUBKEY"
+  KH_PUB="$PUBK" "$NODE" -e 'const c=require("crypto"),f=require("fs");process.exit(c.verify(null,f.readFileSync(process.argv[1]),process.env.KH_PUB,Buffer.from(f.readFileSync(process.argv[2],"utf8").trim(),"base64"))?0:1)' "$T/SUMS" "$T/SUMS.sig" \
+    || die "$(m "Подпись релиза не сходится — не устанавливаю. Сообщите автору Связки." "The release signature does not match — not installing. Please tell the Keyhandoff author.")"
+  ok "$(m "подпись релиза проверена" "release signature verified")"
   ZIP="$(grep -o 'svyazka-[0-9][0-9.]*\.zip' "$T/SUMS" | head -1)"
   [ -n "$ZIP" ] || die "$(m "В SHA256SUMS.txt нет архива Связки" "No Keyhandoff archive in SHA256SUMS.txt")"
   fetch "$REL/$ZIP" "$T/$ZIP" || die "$(m "Не удалось скачать" "Could not download") $ZIP"
@@ -71,27 +85,39 @@ private_node() {
     die "$(m "Здесь musl (Alpine): поставьте Node.js 20+ из пакетов (apk add nodejs)" "This is musl (Alpine): install Node.js 20+ from packages (apk add nodejs)")"
   fi
   command -v curl >/dev/null 2>&1 || die "$(m "Нужен curl, чтобы скачать Node.js (или поставьте Node.js 20+ сами)" "curl is required to download Node.js (or install Node.js 20+ yourself)")"
-  T="$(mktemp -d)"
-  if ! fetch "$DIST/SHASUMS256.txt" "$T/SUMS"; then
-    rm -rf "$T"
+  NT="$(mktemp -d)"
+  mkdir -p "$HOME/.svyazka"
+  if ! fetch "$DIST/SHASUMS256.txt" "$NT/SUMS"; then
+    rm -rf "$NT"
     node_ok "$ND/bin/node" && { warn "$(m "nodejs.org недоступен — оставляю Node" "nodejs.org is unreachable — keeping Node") $("$ND/bin/node" -v)"; NODE="$ND/bin/node"; return; }
     die "$(m "Не удалось скачать Node.js с $DIST — проверьте интернет или поставьте Node.js 20+ сами" "Could not download Node.js from $DIST — check the connection or install Node.js 20+ yourself")"
   fi
-  F="$(grep -o "node-v[0-9.]*-$P\.tar\.gz" "$T/SUMS" | head -1)"
+  F="$(grep -o "node-v[0-9.]*-$P\.tar\.gz" "$NT/SUMS" | head -1)"
   [ -n "$F" ] || die "$(m "Не нашёл Node для $P в $DIST" "No Node for $P in $DIST")"
   if [ "$(cat "$ND/.svyazka-node" 2>/dev/null)" = "$F" ] && node_ok "$ND/bin/node"; then
-    rm -rf "$T"; NODE="$ND/bin/node"; ok "Node.js $("$NODE" -v) — $(m "свой, в ~/.svyazka/node" "private copy in ~/.svyazka/node")"; return
+    rm -rf "$NT"; NODE="$ND/bin/node"; ok "Node.js $("$NODE" -v) — $(m "свой, в ~/.svyazka/node" "private copy in ~/.svyazka/node")"; return
   fi
   printf "$(m '… Node.js 20+ не найден — скачиваю %s с nodejs.org (~50 МБ, только для Связки)' '… Node.js 20+ not found — downloading %s from nodejs.org (~50 MB, for Keyhandoff only)')\n" "$F"
-  fetch "$DIST/$F" "$T/$F" || die "$(m "Не удалось скачать" "Could not download") $F"
-  [ "$(sha256 "$T/$F")" = "$(grep " $F\$" "$T/SUMS" | cut -d' ' -f1)" ] || die "$(m "Контрольная сумма $F не совпала — не устанавливаю" "Checksum of $F does not match — not installing")"
-  mkdir -p "$T/x" && tar xzf "$T/$F" -C "$T/x" --strip-components 1
-  rm -rf "$ND.new" && mv "$T/x" "$ND.new" && rm -rf "$ND" && mv "$ND.new" "$ND"
+  fetch "$DIST/$F" "$NT/$F" || die "$(m "Не удалось скачать" "Could not download") $F"
+  [ "$(sha256 "$NT/$F")" = "$(grep " $F\$" "$NT/SUMS" | cut -d' ' -f1)" ] || die "$(m "Контрольная сумма $F не совпала — не устанавливаю" "Checksum of $F does not match — not installing")"
+  mkdir -p "$NT/x" && tar xzf "$NT/$F" -C "$NT/x" --strip-components 1
+  rm -rf "$ND.new" && mv "$NT/x" "$ND.new" && rm -rf "$ND" && mv "$ND.new" "$ND"
   printf '%s\n' "$F" > "$ND/.svyazka-node"
-  rm -rf "$T"
+  rm -rf "$NT"
   NODE="$ND/bin/node"
   node_ok "$NODE" || die "$(m "Скачанный Node не запускается" "The downloaded Node does not run")"
   ok "Node.js $("$NODE" -v) — $(m "скачан в ~/.svyazka/node, контрольная сумма совпала" "downloaded to ~/.svyazka/node, checksum OK")"
+}
+
+# Node.js 20+: свой из системы или скачанный в ~/.svyazka/node → $NODE
+pick_node() {
+  [ -n "${NODE:-}" ] && return
+  if [ "${SVYAZKA_NODE:-}" != download ]; then
+    for c in "$(command -v node 2>/dev/null || true)" /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.svyazka/node/bin/node"; do
+      node_ok "$c" && { NODE="$c"; break; }
+    done
+  fi
+  if [ -n "${NODE:-}" ]; then ok "Node.js $("$NODE" -v) — $(m "есть" "found") ($NODE)"; else private_node; fi
 }
 
 install_here() {
@@ -101,13 +127,7 @@ install_here() {
   mkdir -p "$HOME/.svyazka"
   chmod 700 "$HOME/.svyazka"
 
-  NODE=""
-  if [ "${SVYAZKA_NODE:-}" != download ]; then
-    for c in "$(command -v node 2>/dev/null || true)" /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.svyazka/node/bin/node"; do
-      node_ok "$c" && { NODE="$c"; break; }
-    done
-  fi
-  if [ -n "$NODE" ]; then ok "Node.js $("$NODE" -v) — $(m "есть" "found") ($NODE)"; else private_node; fi
+  pick_node
 
   # остановить старую версию, если была
   [ -x "$HOME/.local/bin/svyazka" ] && "$HOME/.local/bin/svyazka" stop >/dev/null 2>&1 || true

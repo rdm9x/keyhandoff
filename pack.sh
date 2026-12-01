@@ -8,7 +8,7 @@ OUT="dist/svyazka-$VER.zip"
 B="$(mktemp -d)"
 trap 'rm -rf "$B"' EXIT
 mkdir -p "$B/svyazka" dist
-git -c core.quotepath=off ls-files | grep -v -e '^pack.sh$' -e '^.gitignore$' -e '^.github/' -e '^docs/' -e '^test/' -e '^drafts/' -e '^promo/' | while IFS= read -r f; do
+git -c core.quotepath=off ls-files | grep -v -e '^pack.sh$' -e '^.gitignore$' -e '^.github/' -e '^docs/' -e '^test/' -e '^drafts/' -e '^promo/' -e '^tools/' | while IFS= read -r f; do
   mkdir -p "$B/svyazka/$(dirname "$f")"
   cp -p "$f" "$B/svyazka/$f"
 done

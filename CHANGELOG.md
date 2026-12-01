@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.4.1 — 2026-12-02
+
+- **The one-line installer checks the author's signature.** `install.sh` and `install.ps1` carry the release public key
+  and verify `SHA256SUMS.txt.sig` before they download, unpack or run anything from the archive — before, the first
+  install trusted GitHub and the checksum from the same release.
+- **Releases are signed on the author's computer, not in GitHub Actions.** CI only builds a draft; the author checks it
+  against the git tag byte for byte, signs it with the key from their own Keyhandoff (`tools/sign-release.sh`) and
+  publishes it. The signing key is no longer stored in GitHub.
+- **Repository protection:** `main` can't be force-pushed or deleted, release tags can't be moved or deleted, published
+  releases are immutable, and workflow actions are pinned to commit SHAs.
+- A vault opened by this version keeps the shelf-to-space layout of the upcoming Spaces build.
+
 ## 2.4.0 — 2026-12-01
 
 Security fixes after an independent audit and a second review — **thanks to @sfrangulov for the review**.

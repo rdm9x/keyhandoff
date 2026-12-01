@@ -12,8 +12,8 @@ jobs:
         os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: Tests
@@ -27,10 +27,11 @@ jobs:
           lipo -archs "prebuilt/macos/Связка.app/Contents/MacOS/Svyazka" | grep -q 'x86_64 arm64'
           ./pack.sh
           (cd dist && shasum -a 256 *.zip > SHA256SUMS.txt)
+          node tools/test-sign.mjs dist/SHA256SUMS.txt "$RUNNER_TEMP/test-release.pub"
       - name: One-line install on a clean macOS home (prebuilt programs, downloaded Node)
         if: runner.os == 'macOS'
         run: |
-          export HOME="$(mktemp -d)" SVYAZKA_RELEASE_URL="file://$PWD/dist" SVYAZKA_NODE=download
+          export HOME="$(mktemp -d)" SVYAZKA_RELEASE_URL="file://$PWD/dist" SVYAZKA_NODE=download SVYAZKA_RELEASE_PUBKEY="$(cat "$RUNNER_TEMP/test-release.pub")"
           (cd "$HOME" && sh < "$GITHUB_WORKSPACE/install.sh")
           grep -q '.svyazka/node/bin/node' "$HOME/.local/bin/svyazka"
           test -x "$HOME/.svyazka/bin/svyazka-touchid"
@@ -61,7 +62,8 @@ jobs:
         run: |
           ./pack.sh
           (cd dist && sha256sum *.zip > SHA256SUMS.txt)
-          export HOME="$(mktemp -d)" SVYAZKA_RELEASE_URL="file://$PWD/dist" SVYAZKA_NODE=download
+          node tools/test-sign.mjs dist/SHA256SUMS.txt "$RUNNER_TEMP/test-release.pub"
+          export HOME="$(mktemp -d)" SVYAZKA_RELEASE_URL="file://$PWD/dist" SVYAZKA_NODE=download SVYAZKA_RELEASE_PUBKEY="$(cat "$RUNNER_TEMP/test-release.pub")"
           (cd "$HOME" && sh < "$GITHUB_WORKSPACE/install.sh")
           grep -q '.svyazka/node/bin/node' "$HOME/.local/bin/svyazka"
           # в архиве релиза нет тестового режима: пароль из переменной не принимается
@@ -111,3 +113,25 @@ jobs:
           svyazka add password "CI" --shelf Test --login ci --password gen
           svyazka ls Test
           svyazka stop
+      - name: One-line install on Windows (install.ps1 alone, signed test release)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $rel = Join-Path $env:RUNNER_TEMP 'rel'; $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          New-Item -ItemType Directory -Force -Path $rel, "$stage\svyazka" | Out-Null
+          git ls-files | Where-Object { $_ -notmatch '^(test|docs|\.github)/' } | ForEach-Object {
+            $d = Join-Path "$stage\svyazka" (Split-Path $_ -Parent); New-Item -ItemType Directory -Force -Path $d | Out-Null
+            Copy-Item -LiteralPath $_ -Destination (Join-Path "$stage\svyazka" $_) }
+          Compress-Archive -Path "$stage\svyazka" -DestinationPath "$rel\svyazka-9.9.9.zip"
+          $h = (Get-FileHash -Algorithm SHA256 "$rel\svyazka-9.9.9.zip").Hash.ToLower()
+          Set-Content -Path "$rel\SHA256SUMS.txt" -Value "$h  svyazka-9.9.9.zip" -Encoding ASCII
+          node tools/test-sign.mjs "$rel\SHA256SUMS.txt" "$env:RUNNER_TEMP\test-release.pub"
+          Copy-Item install.ps1 "$env:RUNNER_TEMP\boot.ps1"
+          $env:SVYAZKA_RELEASE_URL = ([Uri]$rel).AbsoluteUri
+          $env:SVYAZKA_RELEASE_PUBKEY = Get-Content -Raw "$env:RUNNER_TEMP\test-release.pub"
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\boot.ps1"
+          if ($LASTEXITCODE) { throw "bootstrap failed: $LASTEXITCODE" }
+          # подпись не тем ключом — установщик отказывается
+          $env:SVYAZKA_RELEASE_PUBKEY = (node -e "process.stdout.write(require('crypto').generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'pem'}))")
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\boot.ps1"
+          if (-not $LASTEXITCODE) { throw 'installed with a wrong signature' }

@@ -35,3 +35,51 @@ test('install.sh: старая ссылка заменяется обёртко�
   assert.match(h.stdout, /svyazka/);
   assert.ok(fs.existsSync(path.join(home, '.claude', 'skills', 'svyazka', 'SKILL.md')));
 });
+
+test('установщики: вшитый ключ подписи — тот же, что cli/release-key.pub', () => {
+  const pub = fs.readFileSync(path.join(ROOT, 'cli', 'release-key.pub'), 'utf8').trim();
+  assert.ok(fs.readFileSync(path.join(ROOT, 'install.sh'), 'utf8').includes(pub), 'install.sh');
+  assert.ok(fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8').replace(/\r\n/g, '\n').includes(pub), 'install.ps1');
+});
+
+test('curl | sh: подпись SHA256SUMS.txt проверяется до запуска чего-либо из архива', { skip: (process.platform === 'win32' || spawnSync('zip', ['-v']).status !== 0) && 'нужны sh и zip' }, async (t) => {
+  const crypto = await import('node:crypto');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-boot-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rel = path.join(dir, 'rel'), home = path.join(dir, 'home'), mark = path.join(dir, 'ran');
+  fs.mkdirSync(path.join(rel, 'svyazka'), { recursive: true });
+  fs.mkdirSync(home);
+  // «релиз»: его install.sh только оставляет метку
+  fs.writeFileSync(path.join(rel, 'svyazka', 'install.sh'), `touch ${JSON.stringify(mark)}\n`);
+  assert.equal(spawnSync('zip', ['-qr', 'svyazka-9.9.9.zip', 'svyazka'], { cwd: rel }).status, 0);
+  const zip = fs.readFileSync(path.join(rel, 'svyazka-9.9.9.zip'));
+  const sums = crypto.createHash('sha256').update(zip).digest('hex') + '  svyazka-9.9.9.zip\n';
+  fs.writeFileSync(path.join(rel, 'SHA256SUMS.txt'), sums);
+  const key = crypto.generateKeyPairSync('ed25519');
+  const sign = (k) => fs.writeFileSync(path.join(rel, 'SHA256SUMS.txt.sig'), crypto.sign(null, Buffer.from(sums), k).toString('base64') + '\n');
+  const boot = (extra = {}) => spawnSync('sh', [], { input: fs.readFileSync(path.join(ROOT, 'install.sh')), cwd: home, encoding: 'utf8',
+    env: { ...process.env, HOME: home, SVYAZKA_LANG: 'en', SVYAZKA_RELEASE_URL: 'file://' + rel, ...extra } });
+  const pub = key.publicKey.export({ type: 'spki', format: 'pem' });
+
+  sign(key.privateKey);
+  let r = boot(); // без своего ключа — проверка вшитым ключом автора: чужая подпись не проходит
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout + r.stderr, /signature does not match/);
+  assert.ok(!fs.existsSync(mark));
+
+  r = boot({ SVYAZKA_RELEASE_PUBKEY: pub });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /release signature verified/);
+  assert.ok(fs.existsSync(mark));
+  fs.rmSync(mark);
+
+  sign(crypto.generateKeyPairSync('ed25519').privateKey); // подписано не тем ключом
+  r = boot({ SVYAZKA_RELEASE_PUBKEY: pub });
+  assert.notEqual(r.status, 0);
+  assert.ok(!fs.existsSync(mark));
+
+  fs.rmSync(path.join(rel, 'SHA256SUMS.txt.sig')); // подписи нет
+  r = boot({ SVYAZKA_RELEASE_PUBKEY: pub });
+  assert.notEqual(r.status, 0);
+  assert.ok(!fs.existsSync(mark));
+});
