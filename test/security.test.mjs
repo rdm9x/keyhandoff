@@ -177,7 +177,7 @@ test('P0-3: разбор команды — настоящий путь прог
     assert.ok(r.exact && r.key === 'exact:' + argv.join(' '), argv.join(' '));
   }
   // безобидные встроенные команды не считаются
-  assert.deepEqual(analyze(['sh', '-c', 'printf "%s" "$P" | tool login'], false, ctx).programs.filter((p) => !p.endsWith('/sh')), [A]);
+  assert.deepEqual(analyze(['sh', '-c', 'printf "%s" "$P" | tool login'], false, ctx).programs.filter((p) => !/^(sh|bash|dash)$/.test(path.basename(p))), [A]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
