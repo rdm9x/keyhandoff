@@ -133,10 +133,13 @@ install_here() {
   [ -x "$HOME/.local/bin/svyazka" ] && "$HOME/.local/bin/svyazka" stop >/dev/null 2>&1 || true
   # значок в строке меню был запущен — после установки запустим новый (без окна)
   RELAUNCH=""
-  # (приложение — Keyhandoff.app в /Applications или ~/Applications; до 2.5 — ~/Applications/Связка.app)
-  APPRE='/Applications/(Keyhandoff|Связка)\.app/Contents/MacOS/Svyazka'
-  if [ "$OS" = "Darwin" ] && pgrep -f "$APPRE" >/dev/null 2>&1; then RELAUNCH=1; fi
-  [ "$OS" = "Darwin" ] && pkill -f "$APPRE" 2>/dev/null || true
+  # Только своё приложение по точным путям установки и только своего пользователя: другая копия (сборка для проверки,
+  # чужая установка в другой папке) не трогается. Keyhandoff.app в /Applications или ~/Applications; до 2.5 — Связка.app.
+  if [ "$OS" = "Darwin" ]; then
+    for p in "${SVYAZKA_APPS_DIR:-/Applications}/Keyhandoff.app" "$HOME/Applications/Keyhandoff.app" "$HOME/Applications/Связка.app"; do
+      if pgrep -U "$(id -u)" -xf "$p/Contents/MacOS/Svyazka( .*)?" >/dev/null 2>&1; then RELAUNCH=1; pkill -U "$(id -u)" -xf "$p/Contents/MacOS/Svyazka( .*)?" 2>/dev/null || true; fi
+    done
+  fi
 
   if [ "$SRC" != "$DEST" ]; then
     rm -rf "$DEST.new"

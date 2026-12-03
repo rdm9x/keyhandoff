@@ -85,7 +85,7 @@ Ask whether to import the user's existing keys now. If yes:
 
 ```bash
 svyazka status; svyazka ls
-svyazka ui        # or: open -a Keyhandoff (macOS), Start menu → «Связка» (Windows)
+svyazka ui        # or: open /Applications/Keyhandoff.app (or ~/Applications/…) on macOS, Start menu → «Связка» (Windows)
 ```
 Tell the user in 4–6 lines: what was installed, where the app is, that in Claude Code and Codex
 it's now enough to ask “connect to …” / “save this key”, that `get` and `copy` need their Touch ID / Windows Hello, that the audit

@@ -103,8 +103,9 @@ test('приложение на Mac: в «Программы» (или ~/Applica
   assert.ok(!fs.existsSync(path.join(home, 'Applications', 'Связка.app')), 'старая копия осталась');
   assert.match(fs.readFileSync(plist, 'utf8'), new RegExp(app.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   // ключевые слова для поиска
+  // проверочная копия не регистрируется в LaunchServices / Spotlight (не откроется вместо настоящей)
   const kw = spawnSync('xattr', ['-p', 'com.apple.metadata:kMDItemKeywords', app], { encoding: 'utf8' });
-  assert.equal(kw.status, 0);
+  assert.notEqual(kw.status, 0);
   // повторная установка заменяет, «Программы» закрыты на запись — в ~/Applications, а копия в «Программах» убирается
   fs.chmodSync(apps, 0o555);
   try {

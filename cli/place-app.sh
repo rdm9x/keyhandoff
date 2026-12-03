@@ -42,6 +42,9 @@ if [ -f "$PL" ]; then
     -c "Add :ProgramArguments:3 string $APP" -c "Add :ProgramArguments:4 string --args" -c "Add :ProgramArguments:5 string --background" "$PL" >/dev/null 2>&1 || true
 fi
 
+# проверка (SVYAZKA_APPS_DIR): в LaunchServices и Spotlight не регистрировать — иначе тестовая копия могла бы открыться
+# вместо настоящей
+[ -n "${SVYAZKA_APPS_DIR:-}" ] && { echo "$APP"; exit 0; }
 # сразу в LaunchServices и Spotlight; ключевые слова — чтобы находилось и по латинице
 "$LS" -f "$APP" >/dev/null 2>&1 || true
 KW="$(mktemp)"

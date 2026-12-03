@@ -8,6 +8,8 @@
   register it with LaunchServices and Spotlight right away. The old `~/Applications/Связка.app` is removed and
   «Open at Login» is moved to the new path. The Touch ID helper and its Keychain item don't move, so no new
   “Always Allow” prompt.
+- The installer closes and restarts only the app at its own install path (and only your user's): another copy on the
+  same Mac, such as a test build, is never touched or opened.
 
 ## 2.4.1 — 2026-12-02
 

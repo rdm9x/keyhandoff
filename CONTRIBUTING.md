@@ -29,6 +29,8 @@ end to end.
 ```bash
 sh cli/install.sh       # ~/.local/bin/svyazka runs your checkout; compiles the Touch ID helper
 sh cli/build-app.sh     # compiles Keyhandoff.app from source into /Applications (or ~/Applications)
+# a build only for checks: SVYAZKA_BUNDLE_ID=local.svyazka.app.test sh cli/build-mac.sh OUT — macOS never opens it in place of
+# the real app; quit it and remove it afterwards. Never open the app by name or bundle id (open -a / -b): use its path.
 npm test                # or: node --test 'test/*.test.mjs'
 ```
 

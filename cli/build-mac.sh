@@ -9,6 +9,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 OUT="${1:?укажите папку: sh cli/build-mac.sh OUT}"
 ARCHS="${ARCHS:-$(uname -m)}"
+# сборка для проверок: SVYAZKA_BUNDLE_ID=local.svyazka.app.test — macOS никогда не откроет её вместо настоящей
 VER=$(sed -n "s/^const VERSION = '\(.*\)';/\1/p" "$ROOT/app.js")
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
@@ -57,7 +58,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <dict>
   <key>CFBundleName</key><string>Keyhandoff</string>
   <key>CFBundleDisplayName</key><string>Keyhandoff</string>
-  <key>CFBundleIdentifier</key><string>local.svyazka.app</string>
+  <key>CFBundleIdentifier</key><string>${SVYAZKA_BUNDLE_ID:-local.svyazka.app}</string>
   <key>CFBundleExecutable</key><string>Svyazka</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
