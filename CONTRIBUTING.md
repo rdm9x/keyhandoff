@@ -10,12 +10,12 @@ end to end.
 |---|---|
 | `i18n.js`, `lang/` | languages: `t('Русский текст')` and the English dictionaries |
 | `core.js` | vault format, encryption, merge, import, payments — shared by the UI and the CLI |
-| `app.js`, `styles.css`, `index.html` | desktop UI (served by the agent, shown in `Связка.app` / `svyazka ui`) |
+| `app.js`, `styles.css`, `index.html` | desktop UI (served by the agent, shown in `Keyhandoff.app` / `svyazka ui`) |
 | `cli/svyazka.mjs` | the `svyazka` command and the background agent |
 | `cli/mcp.mjs` | `svyazka mcp` — MCP server (stdio) on top of the agent |
 | `cli/platform.mjs` | everything OS-specific: dialogs, Touch ID / Windows Hello, clipboard, opening the UI |
 | `cli/touchid.swift` | Touch ID confirmation helper |
-| `cli/mac-app/` | `Связка.app` (WebKit window) and the icon generator `make-icon.swift` (`sh cli/make-icons.sh` rebuilds `icons/`) |
+| `cli/mac-app/` | `Keyhandoff.app` (WebKit window; «Связка» on a Russian system) and the icon generator `make-icon.swift` (`sh cli/make-icons.sh` rebuilds `icons/`) |
 | `cli/build-mac.sh` | compile the helper and the app (`ARCHS="arm64 x86_64"` — universal, as the release does) |
 | `cli/skill/SKILL.md` | the skill for Claude Code and Codex |
 | `cli/agent-rules.mjs` | the standing rule in `~/.claude/CLAUDE.md` / `~/.codex/AGENTS.md` |
@@ -28,7 +28,7 @@ end to end.
 
 ```bash
 sh cli/install.sh       # ~/.local/bin/svyazka runs your checkout; compiles the Touch ID helper
-sh cli/build-app.sh     # compiles ~/Applications/Связка.app from source
+sh cli/build-app.sh     # compiles Keyhandoff.app from source into /Applications (or ~/Applications)
 npm test                # or: node --test 'test/*.test.mjs'
 ```
 

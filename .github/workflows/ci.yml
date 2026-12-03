@@ -24,7 +24,7 @@ jobs:
         run: |
           ARCHS="arm64 x86_64" sh cli/build-mac.sh prebuilt/macos
           lipo -archs prebuilt/macos/svyazka-touchid | grep -q 'x86_64 arm64'
-          lipo -archs "prebuilt/macos/Связка.app/Contents/MacOS/Svyazka" | grep -q 'x86_64 arm64'
+          lipo -archs "prebuilt/macos/Keyhandoff.app/Contents/MacOS/Svyazka" | grep -q 'x86_64 arm64'
           ./pack.sh
           (cd dist && shasum -a 256 *.zip > SHA256SUMS.txt)
           node tools/test-sign.mjs dist/SHA256SUMS.txt "$RUNNER_TEMP/test-release.pub"
@@ -35,8 +35,10 @@ jobs:
           (cd "$HOME" && sh < "$GITHUB_WORKSPACE/install.sh")
           grep -q '.svyazka/node/bin/node' "$HOME/.local/bin/svyazka"
           test -x "$HOME/.svyazka/bin/svyazka-touchid"
-          test -x "$HOME/Applications/Связка.app/Contents/MacOS/Svyazka"
-          codesign -v "$HOME/Applications/Связка.app"
+          APP=$(ls -d /Applications/Keyhandoff.app "$HOME/Applications/Keyhandoff.app" 2>/dev/null | head -1)
+          test -x "$APP/Contents/MacOS/Svyazka"
+          codesign -v "$APP"
+          ! ls -d "$HOME/Applications/Связка.app" 2>/dev/null
           "$HOME/.local/bin/svyazka" help | head -1
           # в архиве релиза нет тестового режима: пароль из переменной не принимается
           export SVYAZKA_HOME=$(mktemp -d) SVYAZKA_NO_GUI=1 SVYAZKA_TEST=1 SVYAZKA_TEST_PASSWORD=ci-pass-123 SVYAZKA_TEST_CONFIRM=1

@@ -12,7 +12,7 @@ a desktop app and a skill for Claude Code and Codex. This folder is the unpacked
 
 In one message tell the user what will happen and wait for a yes:
 - files go to `~/.svyazka`; the command to `~/.local/bin/svyazka` (Windows: `~\.svyazka\bin`, added to the user PATH);
-- the app: `~/Applications/Связка.app` on macOS, a «Связка» Start-menu shortcut on Windows, `svyazka ui` on Linux;
+- the app: `Keyhandoff.app` in `/Applications` (or `~/Applications`) on macOS — shown as «Связка» on a Russian system, a «Связка» Start-menu shortcut on Windows, `svyazka ui` on Linux;
 - the `svyazka` skill is linked into `~/.claude/skills` (and `~/.codex/skills` if Codex is installed);
 - a short rule block is added to `~/.claude/CLAUDE.md` (and `~/.codex/AGENTS.md`) between
   `<!-- svyazka:begin/end -->` markers: “take credentials from Keyhandoff; save every new secret there immediately”.
@@ -85,7 +85,7 @@ Ask whether to import the user's existing keys now. If yes:
 
 ```bash
 svyazka status; svyazka ls
-svyazka ui        # or: open ~/Applications/Связка.app (macOS), Start menu → «Связка» (Windows)
+svyazka ui        # or: open -a Keyhandoff (macOS), Start menu → «Связка» (Windows)
 ```
 Tell the user in 4–6 lines: what was installed, where the app is, that in Claude Code and Codex
 it's now enough to ask “connect to …” / “save this key”, that `get` and `copy` need their Touch ID / Windows Hello, that the audit

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **The Mac app is easy to find.** It is now `Keyhandoff.app` in `/Applications` (Finder → Applications, Launchpad)
+  when your user can write there without `sudo`, otherwise in `~/Applications`; on a Russian system it is still called
+  «Связка» everywhere. Spotlight finds it by «Связка», «Keyhandoff» and «Svyazka». Updates replace it in place and
+  register it with LaunchServices and Spotlight right away. The old `~/Applications/Связка.app` is removed and
+  «Open at Login» is moved to the new path. The Touch ID helper and its Keychain item don't move, so no new
+  “Always Allow” prompt.
+
 ## 2.4.1 — 2026-12-02
 
 - **The one-line installer checks the author's signature.** `install.sh` and `install.ps1` carry the release public key

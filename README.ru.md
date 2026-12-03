@@ -211,7 +211,7 @@ stdin (`printf "%s" "$SVYAZKA_PASSWORD" | docker login -u me --password-stdin`);
 - **Ключ в строке меню** (macOS) — значок у часов мигает, когда нейросеть берёт ключ (сиреневым) или сохраняет
   новый (зелёным); по клику — последние действия агентов, открыть или заблокировать Связку. Закрытое окно оставляет
   Связку там.
-- **Приложение** — `Связка.app` на Mac, ярлык в меню «Пуск» на Windows (окно Edge), `svyazka ui` на Linux. Полки
+- **Приложение** — «Связка» в «Программах» на Mac (файл `Keyhandoff.app`), ярлык в меню «Пуск» на Windows (окно Edge), `svyazka ui` на Linux. Полки
   (проект или сервер), пароли, SSH-ключи, токены, заметки и ближайшие оплаты серверов, доменов и подписок. Тёмная
   и светлая темы, ⌘F / ⌘N / ⌘L.
 - **Команда `svyazka` и агент** — ключ держится в памяти, как у `ssh-agent`; через 30 минут без дела Связка закрывается.
@@ -280,7 +280,7 @@ CI проверяет только до момента, где нужен чел
 ```bash
 $(command -v node || echo ~/.svyazka/node/bin/node) ~/.svyazka/app/cli/agent-rules.mjs remove
 rm -f ~/.local/bin/svyazka ~/.local/bin/keyhandoff ~/.local/bin/kh ~/.claude/skills/svyazka ~/.codex/skills/svyazka
-rm -rf ~/Applications/Связка.app ~/.svyazka/app ~/.svyazka/node ~/Library/LaunchAgents/local.svyazka.menubar.plist
+rm -rf /Applications/Keyhandoff.app ~/Applications/Keyhandoff.app ~/Applications/Связка.app ~/.svyazka/app ~/.svyazka/node ~/Library/LaunchAgents/local.svyazka.menubar.plist
 ```
 Windows: `node $HOME\.svyazka\app\cli\agent-rules.mjs remove`, затем удалить `~\.svyazka\app`, `~\.svyazka\bin`, `~\.svyazka\node`,
 `~\.claude\skills\svyazka`, `~\.codex\skills\svyazka` и ярлык «Связка» в меню «Пуск».

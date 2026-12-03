@@ -954,7 +954,9 @@ async function runAgent() {
   }
 
   // Окно Связки на Mac — ему (и только ему) агент отдаёт адрес интерфейса по `ui --print`
-  const APP_EXE = sys.MAC ? path.join(HOME, 'Applications', 'Связка.app', 'Contents', 'MacOS', 'Svyazka') : null;
+  // (Keyhandoff.app в /Applications или ~/Applications; до 2.5 — ~/Applications/Связка.app)
+  const APP_EXE = sys.MAC ? ['/Applications', path.join(HOME, 'Applications')].flatMap((d) => ['Keyhandoff.app', 'Связка.app']
+    .map((a) => path.join(d, a, 'Contents', 'MacOS', 'Svyazka'))) : null;
   async function peerOf(conn) {
     // тестовый режим (не входит в релиз): кем считать собеседника — задаёт проверка
     if (TEST && process.env.SVYAZKA_TEST_PEER) {

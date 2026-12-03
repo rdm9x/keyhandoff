@@ -280,10 +280,10 @@ welcome. Issues and PRs: [CONTRIBUTING.md](CONTRIBUTING.md). If Keyhandoff saves
 ```bash
 $(command -v node || echo ~/.svyazka/node/bin/node) ~/.svyazka/app/cli/agent-rules.mjs remove
 rm -f ~/.local/bin/keyhandoff ~/.local/bin/kh ~/.local/bin/svyazka ~/.claude/skills/svyazka ~/.codex/skills/svyazka
-rm -rf ~/Applications/Связка.app ~/.svyazka/app ~/.svyazka/node ~/Library/LaunchAgents/local.svyazka.menubar.plist
+rm -rf /Applications/Keyhandoff.app ~/Applications/Keyhandoff.app ~/Applications/Связка.app ~/.svyazka/app ~/.svyazka/node ~/Library/LaunchAgents/local.svyazka.menubar.plist
 ```
 Windows: `node $HOME\.svyazka\app\cli\agent-rules.mjs remove`, then delete `~\.svyazka\app`, `~\.svyazka\bin`, `~\.svyazka\node`,
-`~\.claude\skills\svyazka`, `~\.codex\skills\svyazka` and the Keyhandoff Start-menu shortcut. The app file on a Mac is `Связка.app` — its Russian name.
+`~\.claude\skills\svyazka`, `~\.codex\skills\svyazka` and the Keyhandoff Start-menu shortcut. On a Mac the app is `Keyhandoff.app` in `/Applications` (or `~/Applications`); before 2.5 it was `~/Applications/Связка.app`.
 The vault (`~/.svyazka/vault.json`) is left in place — delete it only if you have a backup or don't need it.
 
 ## License

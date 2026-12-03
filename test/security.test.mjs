@@ -106,7 +106,7 @@ test('кто человек: окно терминала, tty и ни одног
   // два процесса на одном конце — решает «агентский»
   assert.equal(classifyPeer([[P(5, 'node', 'ttys001'), P(2, term)], [P(6, 'node'), P(7, 'codex')]]).kind, 'agent');
   // приложение Связки
-  const app = '/Users/u/Applications/Связка.app/Contents/MacOS/Svyazka';
+  const app = '/Applications/Keyhandoff.app/Contents/MacOS/Svyazka';
   assert.equal(classifyPeer([[P(5, 'node'), P(4, '/bin/sh'), P(3, app)]], (e) => e === app).app, true);
   assert.equal(classifyPeer([[P(5, 'node'), P(4, '/bin/sh')]], (e) => e === app).app, false);
 });

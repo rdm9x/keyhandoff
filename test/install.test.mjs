@@ -84,3 +84,32 @@ test('curl | sh: подпись SHA256SUMS.txt проверяется до за�
   assert.notEqual(r.status, 0);
   assert.ok(!fs.existsSync(mark));
 });
+
+test('приложение на Mac: в «Программы» (или ~/Applications), прежняя Связка.app убирается, вход в систему — на новый путь', { skip: process.platform !== 'darwin' && 'только macOS' }, (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-app-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const apps = path.join(home, 'SysApps'), src = path.join(home, 'build', 'Keyhandoff.app');
+  for (const d of [path.join(src, 'Contents', 'MacOS'), path.join(home, 'Applications', 'Связка.app', 'Contents'), apps, path.join(home, 'Library', 'LaunchAgents')]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(src, 'Contents', 'MacOS', 'Svyazka'), 'new');
+  const plist = path.join(home, 'Library', 'LaunchAgents', 'local.svyazka.menubar.plist');
+  spawnSync('plutil', ['-create', 'xml1', plist]);
+  spawnSync('/usr/libexec/PlistBuddy', ['-c', 'Add :Label string local.svyazka.menubar', '-c', 'Add :ProgramArguments array', '-c', `Add :ProgramArguments:0 string ${home}/Applications/Связка.app`, plist]);
+  const run = () => spawnSync('sh', [path.join(ROOT, 'cli', 'place-app.sh'), src], { env: { ...process.env, HOME: home, SVYAZKA_APPS_DIR: apps }, encoding: 'utf8' });
+  let r = run();
+  assert.equal(r.status, 0, r.stderr);
+  const app = path.join(apps, 'Keyhandoff.app');
+  assert.equal(r.stdout.trim(), app);
+  assert.equal(fs.readFileSync(path.join(app, 'Contents', 'MacOS', 'Svyazka'), 'utf8'), 'new');
+  assert.ok(!fs.existsSync(path.join(home, 'Applications', 'Связка.app')), 'старая копия осталась');
+  assert.match(fs.readFileSync(plist, 'utf8'), new RegExp(app.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  // ключевые слова для поиска
+  const kw = spawnSync('xattr', ['-p', 'com.apple.metadata:kMDItemKeywords', app], { encoding: 'utf8' });
+  assert.equal(kw.status, 0);
+  // повторная установка заменяет, «Программы» закрыты на запись — в ~/Applications, а копия в «Программах» убирается
+  fs.chmodSync(apps, 0o555);
+  try {
+    r = run();
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), path.join(home, 'Applications', 'Keyhandoff.app'));
+  } finally { fs.chmodSync(apps, 0o755); }
+});

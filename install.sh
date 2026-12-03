@@ -133,8 +133,10 @@ install_here() {
   [ -x "$HOME/.local/bin/svyazka" ] && "$HOME/.local/bin/svyazka" stop >/dev/null 2>&1 || true
   # значок в строке меню был запущен — после установки запустим новый (без окна)
   RELAUNCH=""
-  if [ "$OS" = "Darwin" ] && pgrep -f "$HOME/Applications/Связка.app/Contents/MacOS/Svyazka" >/dev/null 2>&1; then RELAUNCH=1; fi
-  [ "$OS" = "Darwin" ] && pkill -f "$HOME/Applications/Связка.app/Contents/MacOS/Svyazka" 2>/dev/null || true
+  # (приложение — Keyhandoff.app в /Applications или ~/Applications; до 2.5 — ~/Applications/Связка.app)
+  APPRE='/Applications/(Keyhandoff|Связка)\.app/Contents/MacOS/Svyazka'
+  if [ "$OS" = "Darwin" ] && pgrep -f "$APPRE" >/dev/null 2>&1; then RELAUNCH=1; fi
+  [ "$OS" = "Darwin" ] && pkill -f "$APPRE" 2>/dev/null || true
 
   if [ "$SRC" != "$DEST" ]; then
     rm -rf "$DEST.new"
@@ -152,24 +154,20 @@ install_here() {
   ok "$(m "навык svyazka" "svyazka skill") → ~/.claude/skills$( [ -d "$HOME/.codex" ] && printf ' + ~/.codex/skills')"
 
   if [ "$OS" = "Darwin" ]; then
-    APP="$HOME/Applications/Связка.app"
-    if [ -d "$DEST/prebuilt/macos/Связка.app" ]; then
-      mkdir -p "$HOME/Applications"
-      rm -rf "$APP"
-      cp -R "$DEST/prebuilt/macos/Связка.app" "$APP"
-      xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
-      touch "$APP"
-      ok "$(m "приложение → ~/Applications/Связка.app, Touch ID — готово" "app → ~/Applications/Связка.app, Touch ID — ready")"
+    APP=""
+    if [ -d "$DEST/prebuilt/macos/Keyhandoff.app" ]; then
+      APP="$(sh "$DEST/cli/place-app.sh" "$DEST/prebuilt/macos/Keyhandoff.app")"
+      ok "$(m "приложение «Связка» → $APP, Touch ID — готово" "app → $APP, Touch ID — ready")"
     elif xcrun --find swiftc >/dev/null 2>&1; then
-      sh "$DEST/cli/build-app.sh" >/dev/null
-      ok "$(m "приложение собрано из исходников" "app built from source") → ~/Applications/Связка.app"
+      APP="$(sh "$DEST/cli/build-app.sh" | sed -n 's/^Готово: //p')"
+      ok "$(m "приложение собрано из исходников" "app built from source") → $APP"
     else
       warn "$(m "в этой копии нет готового приложения, а Command Line Tools не установлены — окно: svyazka ui" "no prebuilt app in this copy and no Command Line Tools — use: svyazka ui")"
     fi
   fi
 
   SVYAZKA_LANG="$IL" "$NODE" "$DEST/cli/agent-rules.mjs" install
-  [ -n "$RELAUNCH" ] && [ -d "$HOME/Applications/Связка.app" ] && open -g -a "$HOME/Applications/Связка.app" --args --background || true
+  [ -n "$RELAUNCH" ] && [ -n "${APP:-}" ] && [ -d "$APP" ] && open -g -a "$APP" --args --background || true
 
   case ":$PATH:" in
     *":$HOME/.local/bin:"*) ok "~/.local/bin $(m "в PATH" "is in PATH")" ;;

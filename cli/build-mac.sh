@@ -1,7 +1,7 @@
 #!/bin/sh
 # Сборка программ Связки для macOS из исходников (нужны Command Line Tools: xcode-select --install):
 #   OUT/svyazka-touchid — помощник Touch ID и связки ключей,
-#   OUT/Связка.app      — окно приложения (запускает ~/.local/bin/svyazka).
+#   OUT/Keyhandoff.app  — окно приложения (запускает ~/.local/bin/svyazka); в Finder на русской системе — «Связка».
 # По умолчанию — под этот Mac; ARCHS="arm64 x86_64" — универсальная сборка (так собирает релиз в CI).
 #   sh cli/build-mac.sh OUT
 set -e
@@ -41,12 +41,12 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$B/AppIcon.iconset" -o "$B/AppIcon.icns"
 
-APP="$OUT/Связка.app"
+APP="$OUT/Keyhandoff.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$B/Svyazka" "$APP/Contents/MacOS/Svyazka"
 cp "$B/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
-# имя в Finder, Dock и Spotlight: «Связка» на русской системе, Keyhandoff на остальных (папка остаётся Связка.app)
+# имя в Finder, Dock и Spotlight: «Связка» на русской системе, Keyhandoff на остальных (папка — Keyhandoff.app)
 mkdir -p "$APP/Contents/Resources/ru.lproj" "$APP/Contents/Resources/en.lproj"
 printf '"CFBundleDisplayName" = "Связка";\n"CFBundleName" = "Связка";\n' > "$APP/Contents/Resources/ru.lproj/InfoPlist.strings"
 printf '"CFBundleDisplayName" = "Keyhandoff";\n"CFBundleName" = "Keyhandoff";\n' > "$APP/Contents/Resources/en.lproj/InfoPlist.strings"

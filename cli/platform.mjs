@@ -288,7 +288,7 @@ const agentOf = (p) => {
 
 // Кто вызвал: { pid, kind: 'human' | 'agent' | 'unknown', agent, chain: [{pid, exe}], app }.
 // human — процесс с терминалом (tty), среди предков есть окно терминала и нет программы агента.
-// app — среди предков программа appExe (окно Связки на Mac). Ничего не удалось узнать — null.
+// app — среди предков программа appExe (окно Связки на Mac; путь или список путей). Ничего не удалось узнать — null.
 export async function identifyPeer(conn, { appExe } = {}) {
   const pids = await peerPids(conn);
   if (!pids.length) return null;
@@ -299,7 +299,9 @@ export async function identifyPeer(conn, { appExe } = {}) {
     return chain;
   }).filter((c) => c.length);
   const real = (x) => { try { return fs.realpathSync(x); } catch { return x; } };
-  return classifyPeer(chains, appExe && ((exe) => real(exe) === real(appExe)));
+  // appExe — путь или список путей (приложение могло стоять в /Applications или ~/Applications)
+  const apps = (Array.isArray(appExe) ? appExe : appExe ? [appExe] : []).map(real);
+  return classifyPeer(chains, apps.length ? (exe) => apps.includes(real(exe)) : null);
 }
 
 // chains — цепочки «процесс → родитель → …» ({ pid, tty, exe, argv1 }) для каждого процесса-собеседника
