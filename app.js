@@ -74,6 +74,8 @@ function applyTheme(t) {
     m.dataset.orig ||= m.content;
     m.content = t === 'auto' ? m.dataset.orig : t === 'dark' ? '#07090f' : '#e8ecf5';
   });
+  // Связка.app на Mac: окно и подложка под страницей — в той же теме, что и страница (иначе у края виден чужой фон)
+  try { window.webkit?.messageHandlers?.theme?.postMessage(t); } catch {}
 }
 function setTheme(t) {
   try { localStorage.setItem(THEME_KEY, t); } catch {}
@@ -806,7 +808,7 @@ function render() {
   }
   if (!html) { location.replace('#/'); return; }
   app.innerHTML = html;
-  if (ui.lastHash !== hash) { window.scrollTo(0, 0); ui.lastHash = hash; }
+  if (ui.lastHash !== hash) { window.scrollTo(0, 0); document.body.scrollTop = 0; ui.lastHash = hash; }
   if (p === 'settings') fillDevices();
 }
 window.addEventListener('hashchange', render);

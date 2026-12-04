@@ -14,7 +14,7 @@ var english: Bool = {
 }()
 func L(_ ru: String, _ en: String) -> String { english ? en : ru }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
   var window: NSWindow!
   var web: WKWebView!
   var menuBar: MenuBar!
@@ -34,10 +34,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     cfg.websiteDataStore = .default()
     // страница знает, что она в окне Mac: отступ сверху под кнопки окна (фон идёт под заголовок)
     cfg.userContentController.addUserScript(WKUserScript(source: "document.documentElement.classList.add('macwin')", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    // тема выбрана в самой Связке (светлая/тёмная/авто) — окно и подложка страницы следуют ей, а не теме macOS
+    cfg.userContentController.add(self, name: "theme")
     web = WKWebView(frame: .zero, configuration: cfg)
     web.navigationDelegate = self
     web.uiDelegate = self
     web.setValue(false, forKey: "drawsBackground")
+    web.underPageBackgroundColor = Self.bg // если страница всё же сдвинется у края — под ней цвет приложения, а не чёрный
     web.allowsMagnification = true
 
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 620),
@@ -178,6 +181,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     panel.allowsMultipleSelection = p.allowsMultipleSelection
     panel.canChooseDirectories = false
     panel.beginSheetModal(for: window) { h($0 == .OK ? panel.urls : nil) }
+  }
+  // страница сообщает выбранную тему: "light" / "dark" / "auto". Только главный кадр; меняется лишь оформление окна
+  func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+    guard m.name == "theme", m.frameInfo.isMainFrame, let t = m.body as? String else { return }
+    let a: NSAppearance? = t == "light" ? NSAppearance(named: .aqua) : t == "dark" ? NSAppearance(named: .darkAqua) : nil
+    window?.appearance = a
   }
   func webViewWebContentProcessDidTerminate(_ w: WKWebView) { loadUI() }
 

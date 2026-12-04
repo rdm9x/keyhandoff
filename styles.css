@@ -722,6 +722,10 @@ select {
 .macwin .side { padding-top: 40px; }
 .macwin .mid, .macwin .detail { padding-top: 36px; }
 .macwin #app:not(:has(> .desk)) { padding-top: 40px; }
+/* окно Mac: страница целиком не тянется за край трекпадом (сверху была видна подложка окна).
+   Прокручивается body (в узком окне) или сами колонки (в широком); списки у края не тянут за собой окно. */
+html.macwin { height: 100%; overflow: hidden; overscroll-behavior: none; }
+html.macwin body { height: 100%; overflow-y: auto; overscroll-behavior: none; }
 /* узкое окно прокручивается целиком: сверху — размытая полоса под кнопками окна, текст под ними не читается поверх */
 .macwin #app:not(:has(> .desk))::before {
   content: ''; position: fixed; z-index: 30; left: 0; right: 0; top: 0; height: 34px; pointer-events: none;

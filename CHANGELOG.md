@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Mac app: the window no longer stretches past its edge.** A trackpad swipe used to pull the whole page down or up and
+  show a black strip behind it. Now only the lists scroll (shelves, items, the card, payments, settings), and the
+  window and the area under the page follow the theme chosen in Keyhandoff (light / dark / auto), not the system's.
+
 ## 2.5.1 — 2026-12-04
 
 (2.5.0 was built but not published: this release contains all of it.)
