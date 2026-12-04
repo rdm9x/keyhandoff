@@ -65,4 +65,15 @@ let k = keyShape(r.width / 824 * 0.82)
 let b0 = k.boundingBox
 var tr = CGAffineTransform(translationX: r.midX, y: r.midY).rotated(by: -0.785).translatedBy(x: -b0.midX, y: -b0.midY)
 glassInk(ctx, S, k.copy(using: &tr)!, 0xb3b8ff, 0x3fc8e8, alpha: 0.9, glow: 0.5)
+// проверочная сборка (SVYAZKA_ICON_BADGE=TEST): оранжевая плашка внизу — не спутать с настоящей Связкой
+if let badge = ProcessInfo.processInfo.environment["SVYAZKA_ICON_BADGE"], !badge.isEmpty {
+  let h = r.height * 0.24, band = CGRect(x: r.minX, y: r.maxY - h * 1.35, width: r.width, height: h)
+  ctx.setFillColor(rgb(0xff8a00)); ctx.fill(band)
+  NSGraphicsContext.saveGraphicsState()
+  NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+  let font = NSFont.systemFont(ofSize: h * 0.72, weight: .heavy)
+  let t = NSAttributedString(string: badge, attributes: [.font: font, .foregroundColor: NSColor.black, .kern: h * 0.06])
+  let ts = t.size(); t.draw(at: NSPoint(x: band.midX - ts.width / 2, y: band.midY - ts.height / 2))
+  NSGraphicsContext.restoreGraphicsState()
+}
 try! NSBitmapImageRep(cgImage: ctx.makeImage()!).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[1]))

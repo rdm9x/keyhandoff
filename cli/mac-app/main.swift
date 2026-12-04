@@ -6,6 +6,11 @@
 import Cocoa
 import WebKit
 
+// Проверочная сборка (bundle id …test, sh cli/build-mac.sh с SVYAZKA_BUNDLE_ID=local.svyazka.app.test): без значка в Dock,
+// пометка TEST в окне и в строке меню — чтобы её нельзя было спутать с настоящей Связкой. В релиз не попадает.
+let testBuild = Bundle.main.bundleIdentifier?.hasSuffix(".test") == true
+let showNote = Notification.Name((Bundle.main.bundleIdentifier ?? "local.svyazka.app") + ".show")
+
 // Язык меню — тот же, что у интерфейса: агент отдаёт адрес с ?lang=ru|en; до этого — из настроек Связки или системы
 var english: Bool = {
   let cfg = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".svyazka/config.json")
@@ -29,6 +34,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   }
 
   func applicationDidFinishLaunching(_ n: Notification) {
+    // Связка уже запущена (та же сборка из другого места, повторный запуск, вход в систему при открытом окне) —
+    // вторая копия не открывается: просит первую показать окно (если это не тихий запуск при входе) и выходит
+    let me = ProcessInfo.processInfo.processIdentifier
+    if let id = Bundle.main.bundleIdentifier,
+       NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != me && !$0.isTerminated }) {
+      if !background { DistributedNotificationCenter.default().postNotificationName(showNote, object: nil, userInfo: nil, deliverImmediately: true) }
+      exit(0)
+    }
+    DistributedNotificationCenter.default().addObserver(forName: showNote, object: nil, queue: .main) { [weak self] _ in self?.showWindow() }
     buildMenu()
     let cfg = WKWebViewConfiguration()
     cfg.websiteDataStore = .default()
@@ -46,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 620),
                       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                       backing: .buffered, defer: false)
-    window.title = "Связка"
+    window.title = testBuild ? L("Связка (тест)", "Keyhandoff (test)") : "Связка"
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden // название и так в боковой панели
     window.backgroundColor = Self.bg
@@ -63,6 +77,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       drag.leadingAnchor.constraint(equalTo: root.leadingAnchor), drag.trailingAnchor.constraint(equalTo: root.trailingAnchor),
       drag.topAnchor.constraint(equalTo: root.topAnchor), drag.heightAnchor.constraint(equalToConstant: 28),
     ])
+    if testBuild {   // плашка TEST в правом верхнем углу окна
+      let tag = NSTextField(labelWithString: "TEST")
+      tag.font = .systemFont(ofSize: 11, weight: .heavy); tag.textColor = .black
+      tag.drawsBackground = true; tag.backgroundColor = NSColor(srgbRed: 1, green: 0.54, blue: 0, alpha: 1)
+      tag.translatesAutoresizingMaskIntoConstraints = false
+      root.addSubview(tag)
+      NSLayoutConstraint.activate([tag.topAnchor.constraint(equalTo: root.topAnchor, constant: 7), tag.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10)])
+    }
     window.contentView = root
     window.center()
     window.setFrameAutosaveName("SvyazkaCompact") // новое имя — чтобы компактный размер применился и у тех, кто уже открывал окно
@@ -88,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
   func showWindow() {
     if !window.isVisible {
-      NSApp.setActivationPolicy(.regular)
+      NSApp.setActivationPolicy(testBuild ? .accessory : .regular)
       loadUI()
     }
     window.makeKeyAndOrderFront(nil)
@@ -235,5 +257,5 @@ final class DragBar: NSView {
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(testBuild ? .accessory : .regular)
 app.run()

@@ -24,7 +24,12 @@ final class MenuBar: NSObject, NSMenuDelegate {
     self.open = open; self.lock = lock
     super.init()
     item.button?.image = Self.keyImage(color: nil, dot: false)
-    item.button?.toolTip = L("Связка", "Keyhandoff")
+    item.button?.toolTip = testBuild ? L("Связка (тест)", "Keyhandoff (test)") : L("Связка", "Keyhandoff")
+    if testBuild {   // проверочная сборка: рядом со значком — TEST
+      item.length = NSStatusItem.variableLength
+      item.button?.title = "TEST"; item.button?.imagePosition = .imageLeading
+      item.button?.font = .systemFont(ofSize: 10, weight: .heavy)
+    }
     let menu = NSMenu()
     menu.delegate = self
     item.menu = menu

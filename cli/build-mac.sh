@@ -33,7 +33,10 @@ build svyazka-touchid "$HERE/touchid.swift" -Xlinker -sectcreate -Xlinker __TEXT
 build Svyazka "$HERE/mac-app/main.swift" "$HERE/mac-app/menubar.swift" "$HERE/mac-app/nearby.swift" -framework Cocoa -framework WebKit -framework MultipeerConnectivity -framework Network
 
 # иконка
-swift "$HERE/mac-app/make-icon.swift" "$B/icon-1024.png" 1024   # иконка macOS: поля и тень уже в рисунке
+# проверочная сборка (bundle id …test): другое имя, плашка TEST на значке, без значка в Dock — чтобы не спутать с настоящей
+case "${SVYAZKA_BUNDLE_ID:-}" in *.test) BADGE=TEST; NAME_EN="Keyhandoff (test)"; NAME_RU="Связка (тест)"; UIEL="<key>LSUIElement</key><true/>" ;;
+  *) BADGE=; NAME_EN=Keyhandoff; NAME_RU=Связка; UIEL= ;; esac
+SVYAZKA_ICON_BADGE="$BADGE" swift "$HERE/mac-app/make-icon.swift" "$B/icon-1024.png" 1024   # иконка macOS: поля и тень уже в рисунке
 mkdir "$B/AppIcon.iconset"
 for s in 16 32 128 256 512; do
   sips -z $s $s "$B/icon-1024.png" --out "$B/AppIcon.iconset/icon_${s}x${s}.png" >/dev/null
@@ -49,15 +52,16 @@ cp "$B/Svyazka" "$APP/Contents/MacOS/Svyazka"
 cp "$B/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # имя в Finder, Dock и Spotlight: «Связка» на русской системе, Keyhandoff на остальных (папка — Keyhandoff.app)
 mkdir -p "$APP/Contents/Resources/ru.lproj" "$APP/Contents/Resources/en.lproj"
-printf '"CFBundleDisplayName" = "Связка";\n"CFBundleName" = "Связка";\n"NSLocalNetworkUsageDescription" = "Связка обменивается ключами со связанными вами устройствами рядом (Bluetooth / Wi-Fi) — ни с кем больше.";\n"NSBluetoothAlwaysUsageDescription" = "Связка находит ваш связанный Mac рядом по Bluetooth.";\n' > "$APP/Contents/Resources/ru.lproj/InfoPlist.strings"
-printf '"CFBundleDisplayName" = "Keyhandoff";\n"CFBundleName" = "Keyhandoff";\n' > "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
+printf '"CFBundleDisplayName" = "%s";\n"CFBundleName" = "%s";\n"NSLocalNetworkUsageDescription" = "Связка обменивается ключами со связанными вами устройствами рядом (Bluetooth / Wi-Fi) — ни с кем больше.";\n"NSBluetoothAlwaysUsageDescription" = "Связка находит ваш связанный Mac рядом по Bluetooth.";\n' "$NAME_RU" "$NAME_RU" > "$APP/Contents/Resources/ru.lproj/InfoPlist.strings"
+printf '"CFBundleDisplayName" = "%s";\n"CFBundleName" = "%s";\n' "$NAME_EN" "$NAME_EN" > "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Keyhandoff</string>
-  <key>CFBundleDisplayName</key><string>Keyhandoff</string>
+  <key>CFBundleName</key><string>$NAME_EN</string>
+  <key>CFBundleDisplayName</key><string>$NAME_EN</string>
+  $UIEL
   <key>CFBundleIdentifier</key><string>${SVYAZKA_BUNDLE_ID:-local.svyazka.app}</string>
   <key>CFBundleExecutable</key><string>Svyazka</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

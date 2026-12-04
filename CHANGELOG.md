@@ -5,6 +5,8 @@
 - **Mac app: the window no longer stretches past its edge.** A trackpad swipe used to pull the whole page down or up and
   show a black strip behind it. Now only the lists scroll (shelves, items, the card, payments, settings), and the
   window and the area under the page follow the theme chosen in Keyhandoff (light / dark / auto), not the system's.
+- **Only one Keyhandoff runs at a time.** Opening it again — or a second copy of the app from another folder — brings
+  up the window of the one already running and quits; the login start quits quietly if Keyhandoff is already open.
 
 ## 2.5.1 — 2026-12-04
 
