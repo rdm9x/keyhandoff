@@ -19,6 +19,7 @@ import { Redactor, BROKEN } from './redact.mjs';
 import { analyze, cleanEnv, programNames } from './approval.mjs';
 import zlib from 'node:zlib';
 import * as sys from './platform.mjs';
+import { deviceSync } from './devices.mjs';
 import * as i18n from '../i18n.js';
 import EN from '../lang/en-cli.js';
 
@@ -173,7 +174,64 @@ async function runAgent() {
     const out = JSON.stringify(await core.seal(st));
     writeText(VAULT, out);
     st.fileText = out;
+    devices?.changed(); // связанным устройствам рядом — сразу
   }
+
+  /* ── синхронизация «рядом» со связанными устройствами (cli/devices.mjs) ── */
+  const deviceName = () => {
+    if (sys.MAC) { const n = spawnSync('scutil', ['--get', 'ComputerName'], { encoding: 'utf8' }).stdout?.trim(); if (n) return n; }
+    return os.hostname().replace(/\.local$/, '');
+  };
+  let devices = null;
+  const devCtx = {
+    dir: DIR, name: process.env.SVYAZKA_DEVICE_NAME || deviceName(), uid: core.uid, t, confirm: (what) => confirmSecret(what),
+    audit: (who, op, what, extra) => audit(who, op, what, extra),
+    unlocked: () => !!st.key, vaultText: readVault, items: () => st.data?.items.length || 0, raw: () => core.b64e(st.raw),
+    devices: () => st.data?.devices || [],
+    // файл другого устройства (тот же ключ) → слить; свои надгробия у своих устройств применяются
+    async merge(text) {
+      const blob = JSON.parse(text);
+      if (blob.salt !== st.saltB64) fail(t('На другом устройстве другое хранилище — свяжите их заново'));
+      const before = JSON.stringify(st.data);
+      const r = core.mergeData(st.data, await core.decryptWith(blob, st.key), { applyDeletes: true });
+      st.data = r.data;
+      if (JSON.stringify(st.data) !== before) await persist();
+      return r.stats;
+    },
+    // связывание: принять хранилище и ключ другого устройства, влив в него свои ключи; прежний файл — копией рядом
+    async adopt(text, rawB64) {
+      const blob = JSON.parse(text);
+      const raw = core.b64d(rawB64), key = await core.importRaw(raw);
+      const theirs = await core.decryptWith(blob, key);
+      const old = readVault();
+      if (old) fs.writeFileSync(VAULT + '.before-pair-' + Date.now(), old, { mode: 0o600 });
+      const oldId = st.saltB64 && quickId(st.saltB64);
+      const merged = core.mergeData(theirs, st.data, { applyDeletes: false }).data;
+      Object.assign(st, { key, raw, salt: core.b64d(blob.salt), saltB64: blob.salt, iter: blob.iter, data: merged, fileText: null });
+      await persist();
+      if (oldId) qDelete(oldId);
+      if (quickEnabled() && (GUI || TEST)) qStore(quickId(st.saltB64), core.b64e(raw));
+    },
+    async setDevices(list) {
+      const now = Date.now();
+      for (const d of list) {
+        const i = st.data.devices.findIndex((x) => x.id === d.id);
+        if (i >= 0) st.data.devices[i] = { ...d, at: now }; else st.data.devices.push({ ...d, at: now });
+        st.data.deleted = st.data.deleted.filter((x) => !(x.kind === 'device' && x.id === d.id));
+      }
+      await persist();
+    },
+    async unpair(id) {
+      st.data.devices = st.data.devices.filter((x) => x.id !== id);
+      core.tombstone(st.data, 'device', id);
+      await persist();
+    },
+    loopback: TEST && process.env.SVYAZKA_TEST_NEAR_TO ? process.env.SVYAZKA_TEST_NEAR_TO.split(',').map(Number) : null,
+    beaconMs: TEST ? 700 : 15000,
+    debug: TEST,
+  };
+  devices = deviceSync(devCtx);
+  devices.start();
 
   // opts: { password } — пароль уже известен (окно приложения); { passwordFallback: false } — только отпечаток
   async function ensureUnlocked(reason, opts = {}) {
@@ -214,6 +272,7 @@ async function runAgent() {
       fail(t('Неверный мастер-пароль'), 'BAD_PASSWORD');
     })().finally(() => { unlocking = null; });
     await unlocking;
+    await devices?.onUnlock().catch(() => {}); // принятое от связанных, пока было закрыто
     return true; // открыто этим запросом (с его паролем / отпечатком)
   }
 
@@ -835,6 +894,20 @@ async function runAgent() {
           return rsp.end(JSON.stringify({ session: s }));
         }
         // язык из настроек окна: { lang: 'ru' | 'en' } → config.json (тот же, что svyazka config lang)
+        // связать устройство (только из окна: агентам нельзя) — шаги и состояние
+        if (url.pathname === '/api/pair') {
+          if (!authed(req) || req.method !== 'POST') { rsp.writeHead(403); return rsp.end(); }
+          let body = '';
+          req.setEncoding('utf8');
+          req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
+          req.on('end', async () => {
+            let a = {};
+            try { a = JSON.parse(body || '{}'); } catch {}
+            const json = (code, v) => { rsp.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); rsp.end(JSON.stringify(v)); };
+            try { json(200, await devices.ui(a)); } catch (e) { json(400, { error: e.message }); }
+          });
+          return;
+        }
         if (url.pathname === '/api/lang') {
           if (!authed(req) || req.method !== 'POST') { rsp.writeHead(403); return rsp.end(); }
           let body = '';

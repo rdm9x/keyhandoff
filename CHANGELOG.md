@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Sync nearby: pair two devices once, then keys move by themselves.** Settings → «Pair a device»: the same 6-digit
+  code on both screens, Touch ID on both. Two Macs find each other over Bluetooth / peer-to-peer Wi-Fi with no shared
+  network; Windows and Linux over the same Wi-Fi. The menu bar shows «Paired: … · synced 2 min ago». Agents can't pair.
+- Merging keeps fields this version doesn't know (nothing is lost between different builds).
+- Renaming a shelf to the name of another one offers to merge the two shelves.
 - **The Mac app is easy to find.** It is now `Keyhandoff.app` in `/Applications` (Finder → Applications, Launchpad)
   when your user can write there without `sudo`, otherwise in `~/Applications`; on a Russian system it is still called
   «Связка» everywhere. Spotlight finds it by «Связка», «Keyhandoff» and «Svyazka». Updates replace it in place and

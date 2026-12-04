@@ -130,6 +130,15 @@ const store = (() => {
     },
     lockAgent() { return fetch('/api/lock', { method: 'POST', headers: { 'X-Svyazka-Token': token } }).catch(() => {}); },
     // язык окна → настройки агента (общие с svyazka config lang)
+    // связать устройство / состояние связанных (агент Связки); null — агента нет
+    async pair(a = { action: 'state' }) {
+      const r = await fetch('/api/pair', { method: 'POST', headers: { 'X-Svyazka-Token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(a), cache: 'no-store' }).catch(() => null);
+      if (!r) return null;
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || t('агент Связки не отвечает'));
+      return j;
+    },
     async setLang(l) {
       const r = await fetch('/api/lang', { method: 'POST', headers: { 'X-Svyazka-Token': token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ lang: l }), cache: 'no-store' }).catch(() => null);
@@ -639,6 +648,10 @@ function vSettings() {
         <select id="autolock">${[1, 3, 5, 15, 30].map((m) => `<option value="${m}" ${+d.settings.autoLock === m ? 'selected' : ''}>${t('{0} мин', m)}</option>`).join('')}</select>
       </label>
     </div>
+    ${store.ready ? `<h2 class="sec"><span>${t('Устройства')}</span></h2>
+    <div class="glass list" id="devlist">
+      <button class="row" data-act="pair"><span class="ti t-ssh">${ic(I.plus)}</span><span class="rt"><b>${t('Связать устройство')}</b><small>${t('Ключи сами переходят между вашими компьютерами, когда они рядом')}</small></span></button>
+    </div>` : ''}
     <h2 class="sec"><span>${t('Команды агентов')}</span></h2>
     <div class="glass list">
       <div class="row static"><span class="ti t-neutral">${ic(I.shield)}</span><span class="rt"><b>${t('Спрашивать меня')}</b><small>${t('Перед запуском программы с секретами')}</small></span>
@@ -775,6 +788,7 @@ function render() {
     if (ui.selItem) $(`.mid a.row[href="#/item/${CSS.escape(ui.selItem)}"]`)?.classList.add('sel');
     if (sameMid || p === 'item' || p === 'edit') $('#mid').scrollTop = keep;
     ui.lastHash = hash;
+    if (p === 'settings') fillDevices();
     return;
   }
   switch (p) {
@@ -793,6 +807,7 @@ function render() {
   if (!html) { location.replace('#/'); return; }
   app.innerHTML = html;
   if (ui.lastHash !== hash) { window.scrollTo(0, 0); ui.lastHash = hash; }
+  if (p === 'settings') fillDevices();
 }
 window.addEventListener('hashchange', render);
 DESK_MQ.addEventListener('change', () => { if (S) render(); });
@@ -857,6 +872,114 @@ function modal({ title, text = '', fields = [], ok = 'OK', cancel = t('Отме�
   });
 }
 const confirmBox = (title, text, ok, danger = true) => modal({ title, text, ok, danger });
+
+// своё окно поверх страницы: Escape и клик мимо закрывают
+function overlay(cls, html, onKey = null) {
+  const el = document.createElement('div');
+  el.className = 'scrim ' + cls;
+  el.innerHTML = html;
+  document.body.append(el);
+  const close = () => { document.removeEventListener('keydown', key, true); el.classList.add('out'); setTimeout(() => el.remove(), 180); };
+  const key = (e) => {
+    if (!el.isConnected) return document.removeEventListener('keydown', key, true);
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+    onKey?.(e);
+  };
+  document.addEventListener('keydown', key, true);
+  el.addEventListener('click', (e) => { if (e.target === el || e.target.closest('[data-x]')) close(); });
+  return { el, close };
+}
+
+
+/* ───────────── «Связать устройство»: код на обоих экранах, Touch ID на обоих, дальше — само ───────────── */
+const ago = (ts) => {
+  if (!ts) return t('ещё не обменивались');
+  const m = Math.round((Date.now() - ts) / 60000);
+  return m < 1 ? t('синхронно только что') : m < 60 ? t('синхронно {0} мин назад', m) : t('синхронно {0}', fmtDateTime(ts));
+};
+// список связанных в настройках — дописывается, когда ответит агент
+async function fillDevices() {
+  const box = $('#devlist');
+  if (!box) return;
+  const st = await store.pair().catch(() => null);
+  if (!st || !box.isConnected) return;
+  box.insertAdjacentHTML('afterbegin', st.devices.map((d) => `<div class="row static"><span class="ti t-neutral">${ic(I.grid)}</span>
+    <span class="rt"><b>${esc(d.name)}</b><small>${d.near ? t('рядом') + ' · ' : ''}${esc(ago(d.at))}${d.note ? ' · ' + esc(d.note) : ''}</small></span>
+    <button class="pill" data-act="unpair" data-id="${esc(d.id)}" data-name="${esc(d.name)}">${t('Отвязать')}</button></div>`).join(''));
+}
+
+let pairOpen = false;
+async function pairDevice(incoming = false) {
+  if (!S || pairOpen || (document.querySelector('.scrim') && !incoming)) return;
+  pairOpen = true;
+  const { el, close } = overlay('pair', `<div class="sheet glass stack pair-sheet"></div>`);
+  const box = el.querySelector('.pair-sheet');
+  let stop = false, last = '';
+  const done = () => { stop = true; pairOpen = false; close(); };
+  el.addEventListener('click', async (e) => {
+    if (e.target === el || e.target.closest('[data-x]')) { stop = true; pairOpen = false; store.pair({ action: 'cancel' }).catch(() => {}); return; }
+    const b = e.target.closest('[data-pair]');
+    if (!b) return;
+    const a = b.dataset.pair;
+    b.disabled = true;
+    try {
+      if (a === 'connect') await store.pair({ action: 'connect', id: b.dataset.id });
+      if (a === 'yes' || a === 'no') await store.pair({ action: 'confirm', ok: a === 'yes' });
+      if (a === 'me' || a === 'peer') await store.pair({ action: 'choose', keeper: a });
+      if (a === 'close') { done(); await pullExternal(); render(); return; }
+    } catch (err) { toast(err.message); }
+    tick();
+  });
+  const show = (st) => {
+    const p = st.pairing || { stage: 'seek', found: [] };
+    const peer = esc(p.peer?.name || '');
+    let h;
+    if (p.stage === 'seek') {
+      h = `<h3>${t('Связать устройство')}</h3><p class="muted">${t('На втором компьютере откройте Связку — он появится здесь. Два Mac находят друг друга по Bluetooth; с Windows и Linux — в одной сети Wi-Fi.')}</p>
+        <div class="glass list">${p.found.length ? p.found.map((d) => `<button class="row" data-pair="connect" data-id="${esc(d.id)}"><span class="ti t-ssh">${ic(I.grid)}</span><span class="rt"><b>${esc(d.name)}</b><small>${t('рядом')}</small></span><span class="pill">${t('Связать')}</span></button>`).join('')
+          : `<div class="row static"><div class="onb-spin"></div><span class="rt"><b>${t('Ищу устройства рядом…')}</b></span></div>`}</div>
+        <p class="muted small">${t('Связка говорит с другими устройствами только после того, как вы их связали. Интернет не нужен.')}</p>
+        <div class="two"><button class="btn ghost" data-x>${t('Отмена')}</button></div>`;
+    } else if (p.stage === 'code') {
+      h = `<h3>${t('Сверьте код')}</h3><p>${t('На экране «{0}» должен быть тот же код:', peer)}</p>
+        <div class="pair-code">${esc(p.code.slice(0, 3))} ${esc(p.code.slice(3))}</div>
+        <p class="muted">${t('Совпадает — нажмите на обоих устройствах и подтвердите {0}. Не совпадает — кто-то вмешался: отмените.', BIO || t('подтверждение'))}</p>
+        <div class="two"><button class="btn ghost" data-pair="no">${t('Не совпадает')}</button><button class="btn primary" data-pair="yes">${t('Код совпадает')}</button></div>`;
+    } else if (p.stage === 'choose') {
+      h = `<h3>${t('Чей мастер-пароль оставить?')}</h3><p>${t('На обоих устройствах уже есть ключи — они объединятся в одно хранилище (на «{0}»: {1}). Открываться оно будет одним мастер-паролем.', peer, nItems(p.peerItems || 0))}</p>
+        <div class="two"><button class="btn ghost" data-pair="peer">${t('Как на «{0}»', peer)}</button><button class="btn primary" data-pair="me">${t('Как на этом компьютере')}</button></div>`;
+    } else if (p.stage === 'done') {
+      h = `<h3>${t('Связано с «{0}»', peer)}</h3><p>${t('Дальше ключи переходят сами, когда устройства рядом. Видно в строке меню и здесь, в Настройках.')}</p>
+        ${p.keeperIsMe === false ? `<p class="muted">${t('Теперь Связка на этом компьютере открывается мастер-паролем «{0}». Прежний файл сохранён рядом копией.', peer)}</p>` : ''}
+        <div class="two"><button class="btn primary" data-pair="close">${t('Готово')}</button></div>`;
+    } else if (p.stage === 'error') {
+      h = `<h3>${t('Не связались')}</h3><p class="muted">${esc(p.error || '')}</p><div class="two"><button class="btn ghost" data-x>${t('Закрыть')}</button></div>`;
+    } else {
+      h = `<h3>${p.stage === 'handoff' ? t('Объединяю ключи…') : p.stage === 'waiting' ? t('Жду подтверждения на «{0}»…', peer) : t('Соединяюсь…')}</h3><div class="onb-spin"></div>
+        <div class="two"><button class="btn ghost" data-x>${t('Отмена')}</button></div>`;
+    }
+    if (h !== last) { box.innerHTML = h; last = h; }
+  };
+  const tick = async () => {
+    if (stop) return;
+    try { show(await store.pair(incoming ? { action: 'state' } : { action: 'state' })); } catch (e) { box.innerHTML = `<h3>${t('Не связались')}</h3><p class="muted">${esc(e.message)}</p>`; }
+  };
+  if (!incoming) { try { show(await store.pair({ action: 'start' })); } catch (e) { box.innerHTML = `<h3>${t('Связать устройство')}</h3><p class="err">${esc(e.message)}</p><div class="two"><button class="btn ghost" data-x>${t('Закрыть')}</button></div>`; pairOpen = false; return; } }
+  else tick();
+  (async function loop() { while (!stop && el.isConnected) { await new Promise((r) => setTimeout(r, 700)); await tick(); } pairOpen = false; })();
+}
+
+// открытое окно Связки: просьба связаться с другого устройства — показать сразу; изменения от связанных — подтянуть
+let devSeen = 0;
+setInterval(async () => {
+  if (!S || !store.ready || document.hidden) return;
+  const st = await store.pair().catch(() => null);
+  if (!st) return;
+  if (st.pairing?.role === 'in' && ['connecting', 'code'].includes(st.pairing.stage) && !pairOpen) pairDevice(true);
+  const newest = Math.max(0, ...st.devices.map((d) => d.at || 0));
+  if (newest > devSeen) { if (devSeen) { const ch = await pullExternal().catch(() => false); if (ch) render(); } devSeen = newest; }
+}, 2000);
+
 
 let toastT;
 function toast(msg) {
@@ -1032,6 +1155,20 @@ async function saveShelf(form) {
   if (!name) return toast(t('Укажите название'));
   const color = fd.get('color') || COLORS[0];
   const id = form.dataset.id;
+  // такое название уже есть у другой полки — предложить слить их в одну (записи переходят, пустая полка удаляется)
+  const twin = S.data.shelves.find((x) => x.id !== id && x.name.trim().toLowerCase() === name.toLowerCase());
+  if (twin && !form.dataset.new) {
+    const n = itemsIn(id).length;
+    if (!(await confirmBox(t('Слить с полкой «{0}»?', twin.name), t('Полка «{0}» уже есть. Записи этой полки ({1}) перейдут в неё, а эта полка исчезнет.', twin.name, nItems(n)), t('Слить'), false))) return;
+    const now = Date.now();
+    for (const i of itemsIn(id)) Object.assign(i, { shelfId: twin.id, updated: now });
+    S.data.shelves = S.data.shelves.filter((x) => x.id !== id);
+    tombstone(S.data, 'shelf', id);
+    await save();
+    toast(t('Полки слиты'));
+    location.replace('#/shelf/' + twin.id);
+    return;
+  }
   if (form.dataset.new) S.data.shelves.push({ id, name, color, created: Date.now(), updated: Date.now() });
   else Object.assign(shelf(id), { name, color, updated: Date.now() });
   await save();
@@ -1184,6 +1321,11 @@ const A = {
   export: exportBackup,
   'export-foreign': exportForeign,
   'run-approval': async (el) => { S.data.settings.runApproval = el.dataset.m; await save(); render(); },
+  pair: () => pairDevice(),
+  unpair: async (el) => {
+    if (!(await confirmBox(t('Отвязать «{0}»?', el.dataset.name), t('Ключи на нём останутся, но обмен прекратится. Связать снова можно в любой момент.'), t('Отвязать')))) return;
+    try { await store.pair({ action: 'unpair', id: el.dataset.id }); await pullExternal(); render(); toast(t('Отвязано')); } catch (e) { toast(e.message); }
+  },
   revoke: async (el) => { S.data.approvals.splice(+el.dataset.i, 1); await save(); toast(t('Разрешение отозвано')); render(); },
   'reveal-past': (el) => {
     const p = item(el.dataset.id)?.f.past?.[+el.dataset.i];

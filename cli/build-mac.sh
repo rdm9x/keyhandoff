@@ -30,7 +30,7 @@ build() { # name, sources…, -- флаги
 }
 
 build svyazka-touchid "$HERE/touchid.swift"
-build Svyazka "$HERE/mac-app/main.swift" "$HERE/mac-app/menubar.swift" -framework Cocoa -framework WebKit
+build Svyazka "$HERE/mac-app/main.swift" "$HERE/mac-app/menubar.swift" "$HERE/mac-app/nearby.swift" -framework Cocoa -framework WebKit -framework MultipeerConnectivity -framework Network
 
 # иконка
 swift "$HERE/mac-app/make-icon.swift" "$B/icon-1024.png" 1024   # иконка macOS: поля и тень уже в рисунке
@@ -49,7 +49,7 @@ cp "$B/Svyazka" "$APP/Contents/MacOS/Svyazka"
 cp "$B/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # имя в Finder, Dock и Spotlight: «Связка» на русской системе, Keyhandoff на остальных (папка — Keyhandoff.app)
 mkdir -p "$APP/Contents/Resources/ru.lproj" "$APP/Contents/Resources/en.lproj"
-printf '"CFBundleDisplayName" = "Связка";\n"CFBundleName" = "Связка";\n' > "$APP/Contents/Resources/ru.lproj/InfoPlist.strings"
+printf '"CFBundleDisplayName" = "Связка";\n"CFBundleName" = "Связка";\n"NSLocalNetworkUsageDescription" = "Связка обменивается ключами со связанными вами устройствами рядом (Bluetooth / Wi-Fi) — ни с кем больше.";\n"NSBluetoothAlwaysUsageDescription" = "Связка находит ваш связанный Mac рядом по Bluetooth.";\n' > "$APP/Contents/Resources/ru.lproj/InfoPlist.strings"
 printf '"CFBundleDisplayName" = "Keyhandoff";\n"CFBundleName" = "Keyhandoff";\n' > "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -70,6 +70,9 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>LSHasLocalizedDisplayName</key><true/>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>NSLocalNetworkUsageDescription</key><string>Keyhandoff exchanges keys with your paired devices nearby (Bluetooth / Wi-Fi), never with others.</string>
+  <key>NSBluetoothAlwaysUsageDescription</key><string>Keyhandoff finds your paired Mac nearby over Bluetooth.</string>
+  <key>NSBonjourServices</key><array><string>_svyazka-sync._tcp</string><string>_svyazka-sync._udp</string></array>
 </dict>
 </plist>
 EOF

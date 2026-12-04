@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
   var window: NSWindow!
   var web: WKWebView!
   var menuBar: MenuBar!
+  var nearby: Nearby!   // Mac ↔ Mac рядом: мост Multipeer для агента (nearby.swift)
   // --background: запуск при входе — только значок в строке меню, без окна и без Touch ID
   let background = CommandLine.arguments.contains("--background")
 
@@ -65,6 +66,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     window.isReleasedWhenClosed = false
     window.delegate = self
     menuBar = MenuBar(open: { [weak self] in self?.showWindow() }, lock: { [weak self] in self?.lockAll() })
+    let home = ProcessInfo.processInfo.environment["SVYAZKA_HOME"].map { URL(fileURLWithPath: $0) }
+      ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".svyazka")
+    nearby = Nearby(dir: home)
+    nearby.windowOpen = { [weak self] in DispatchQueue.main.sync { self?.window?.isVisible ?? false } }
     // значок в строке меню должен быть и после перезагрузки: при первом запуске включаем запуск при входе (выключается в меню)
     if ProcessInfo.processInfo.environment["SVYAZKA_HOME"] == nil, !UserDefaults.standard.bool(forKey: "loginItemSet") { LoginItem.enable(); UserDefaults.standard.set(true, forKey: "loginItemSet") }
     if background { NSApp.setActivationPolicy(.accessory) } else { showWindow() }

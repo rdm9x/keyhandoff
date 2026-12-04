@@ -197,6 +197,12 @@ final class MenuBar: NSObject, NSMenuDelegate {
         menu.addItem(mi)
       }
     }
+    // связанные устройства (синхронизация «рядом»): ~/.svyazka/state.json → sync
+    let sync = Self.syncLines(logURL.deletingLastPathComponent().appendingPathComponent("state.json"))
+    if !sync.isEmpty {
+      menu.addItem(.separator())
+      for line in sync { menu.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = false }
+    }
     menu.addItem(.separator())
     menu.addItem(withTitle: L("Открыть Связку", "Open Keyhandoff"), action: #selector(doOpen), keyEquivalent: "o").target = self
     menu.addItem(withTitle: L("Журнал полностью…", "Full log…"), action: #selector(doLog), keyEquivalent: "").target = self
@@ -208,6 +214,21 @@ final class MenuBar: NSObject, NSMenuDelegate {
     menu.addItem(withTitle: L("Выйти из Связки", "Quit Keyhandoff"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     menu.addItem(withTitle: L("Связка", "Keyhandoff") + " " + ver, action: nil, keyEquivalent: "").isEnabled = false
+  }
+
+  // «Связано: Ноутбук · синхронно 2 мин назад»
+  static func syncLines(_ url: URL) -> [String] {
+    guard let d = try? Data(contentsOf: url), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+          let sync = j["sync"] as? [String: [String: Any]] else { return [] }
+    return sync.values.compactMap { v -> (String, Double)? in
+      guard let name = v["name"] as? String else { return nil }
+      let at = (v["at"] as? Double) ?? 0
+      let mins = Int((Date().timeIntervalSince1970 * 1000 - at) / 60000)
+      let when = at == 0 ? L("ещё не обменивались", "not synced yet") : mins < 1 ? L("синхронно только что", "synced just now")
+        : mins < 60 ? L("синхронно \(mins) мин назад", "synced \(mins) min ago") : L("синхронно \(mins / 60) ч назад", "synced \(mins / 60) h ago")
+      let note = (v["note"] as? String).flatMap { $0.isEmpty ? nil : " · " + $0 } ?? ""
+      return (L("Связано: ", "Paired: ") + name + " · " + when + note, at)
+    }.sorted { $0.1 > $1.1 }.map { $0.0 }
   }
 
   @objc private func doOpen() { open() }

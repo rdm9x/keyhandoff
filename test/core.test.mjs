@@ -113,3 +113,16 @@ test('сумма: запятая — дробная или тысячи, про�
   assert.equal(normAmount('1,5'), '1.5');
   assert.equal(normAmount(''), '');
 });
+
+test('слияние сохраняет поля, которых эта версия не знает (пространства из другой сборки)', () => {
+  const mine = c.normalize({ shelves: [{ id: 'shelfAA', name: 'Помнит' }], items: [] });
+  const theirs = c.normalize({ shelves: [{ id: 'shelfAA', name: 'Помнит', spaces: ['spaceA1'], updated: Date.now() }], items: [],
+    spaces: [{ id: 'spaceA1', name: 'Помнит', folders: ['~/dev/pomnit'] }], deleted: [{ kind: 'space', id: 'spaceB2', at: Date.now() }] });
+  const { data } = c.mergeData(mine, theirs, { applyDeletes: true });
+  assert.deepEqual(data.spaces?.map((s) => s.id), ['spaceA1']);
+  assert.deepEqual(data.shelves[0].spaces, ['spaceA1']);
+  assert.ok(data.deleted.some((x) => x.kind === 'space'));
+  // и обратно: свои пространства не пропадают, когда приходит файл без них
+  const back = c.mergeData(data, c.normalize({ shelves: [{ id: 'shelfAA', name: 'Помнит' }], items: [] }), { applyDeletes: true }).data;
+  assert.deepEqual(back.spaces?.map((s) => s.id), ['spaceA1']);
+});

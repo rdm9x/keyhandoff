@@ -710,3 +710,12 @@ select {
 .desk .mid .banner { flex-wrap: wrap; row-gap: 8px; }
 .desk .mid .banner .rt { flex: 1 1 150px; }
 .desk .mid .banner .pill { margin-left: 40px; }
+
+/* «Связать устройство» */
+.pair-sheet { max-width: 520px; width: 100%; }
+.pair-code { font: 600 44px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; text-align: center; padding: 18px 0; }
+.pair-sheet .two:has(> :only-child) { grid-template-columns: 1fr; }
+.pair-sheet .list .row .pill { margin-left: auto; }
+.small { font-size: .85em; }
+.onb-spin { width: 28px; height: 28px; border: 3px solid var(--sep); border-top-color: currentColor; border-radius: 50%; animation: onbspin .8s linear infinite; margin: 8px auto; }
+@keyframes onbspin { to { transform: rotate(360deg); } }

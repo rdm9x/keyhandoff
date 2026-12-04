@@ -169,7 +169,10 @@ export function normalize(d) {
   // одобренные человеком пары «запись + программа» для run (см. cli/approval.mjs)
   d.approvals = objs(d.approvals).filter((a) => isId(a.item) && typeof a.programs === 'string' && a.programs.length <= 2000 && isTime(a.at))
     .map((a) => ({ item: a.item, programs: a.programs, at: a.at }));
-  d.deleted = objs(d.deleted).filter((x) => ['item', 'shelf', 'space'].includes(x.kind) && isId(x.id) && Number.isFinite(x.at))
+  // связанные устройства (синхронизация «рядом»): id, имя и открытый ключ X25519; секретов здесь нет
+  d.devices = objs(d.devices).filter((x) => isId(x.id) && typeof x.pub === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(x.pub))
+    .map((x) => ({ id: x.id, name: str(x.name)?.slice(0, 80) || '?', pub: x.pub, at: fin(x.at) ?? 0 }));
+  d.deleted = objs(d.deleted).filter((x) => ['item', 'shelf', 'space', 'device'].includes(x.kind) && isId(x.id) && Number.isFinite(x.at))
     .map((x) => ({ kind: x.kind, id: x.id, at: x.at }));
   const s = isObj(d.settings) ? d.settings : {};
   d.settings = { autoLock: 5, currency: 'RUB' };
@@ -221,6 +224,11 @@ export function mergeData(local, incoming, { applyDeletes = false, now = Date.no
     return false;
   };
 
+  // связанные устройства: объединение; отвязанное (надгробие с любой стороны) больше не возвращается
+  const devices = new Map();
+  for (const x of [...local.devices, ...incoming.devices]) { const m = devices.get(x.id); if (!m || (x.at || 0) > (m.at || 0)) devices.set(x.id, x); }
+  for (const [id, x] of devices) { const k = 'device:' + id, a = myTombs.get(k), b = theirTombs.get(k); if ((a && a.at >= x.at) || (b && b.at >= x.at)) devices.delete(id); }
+
   // полки
   const shelves = new Map(local.shelves.map((s) => [s.id, s]));
   const remap = new Map();
@@ -253,8 +261,13 @@ export function mergeData(local, incoming, { applyDeletes = false, now = Date.no
   for (const k of pending) deleted.delete(k);
   for (const [k, x] of myTombs) if (!deleted.has(k) || deleted.get(k).at < x.at) deleted.set(k, x);
   const halfYear = now - 180 * 864e5;
+  // поля, которых эта версия не знает (например, пространства из другой сборки), — как есть: ничего не теряется
+  const extra = {};
+  for (const k of Object.keys(incoming)) if (!(k in local)) extra[k] = incoming[k];
   const data = {
+    ...extra,
     ...local,
+    devices: [...devices.values()],
     shelves: shelfList,
     items: [...items.values()],
     deleted: [...deleted.values()].filter((x) => x.at > halfYear),
