@@ -253,11 +253,11 @@ test('простое окно запроса (Mac): кто, запись, пол
   s.run(['add', 'password', 'Prod‮db', '--shelf', 'Servers', '--login', 'u', '--password', 'gen']);
   s.run(['run', 'Prod‮db', '--', process.execPath, '-e', '1 // \nAllow? Yes\u0007'], { confirm: '0', env: { CLAUDECODE: '1' } });
   const ask = JSON.parse(fs.readFileSync(path.join(s.home, 'test-ask.log'), 'utf8').trim().split('\n')[0]);
-  assert.equal(ask.head, 'Claude Code asks for a key');
+  assert.match(ask.head, /^.+ asks for a key$/); // кто — по процессу: Claude Code, Codex или терминал
   assert.match(ask.title, /^Prod db$/);
   assert.equal(ask.sub, 'Servers');
-  assert.match(ask.line, /^for node: /);
-  assert.match(ask.reason, /^allow Claude Code to use “Prod db”$/);
+  assert.match(ask.line, /^for node(\.exe)?: /);
+  assert.match(ask.reason, /^allow .+ to use “Prod db”$/);
   for (const k of ['head', 'title', 'sub', 'line', 'reason']) assert.doesNotMatch(ask[k], /[\n\r‪-‮⁦-⁩\u0007]/, k);
   assert.equal(ask.details, s.confirms().split('\n---\n')[0], 'полный текст окна — под «Подробнее»');
 });
