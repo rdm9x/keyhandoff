@@ -68,11 +68,77 @@ func parentName() -> String {
   return n > 0 ? URL(fileURLWithPath: String(cString: buf)).lastPathComponent : "?"
 }
 
-// Причина в окне Touch ID при выдаче ключа — всегда со словами помощника и именем вызвавшей программы:
-// текст от вызывающего (любая программа может запустить помощника) идёт только после них, одной короткой строкой.
+// Язык слов помощника — как у Связки (svyazka передаёт SVYAZKA_HELPER_LANG), иначе — как у системы.
+// Рамка окна («… is trying to …», «Touch ID or enter your password…») — системная, она всегда на языке macOS.
+func helperRu() -> Bool {
+  switch ProcessInfo.processInfo.environment["SVYAZKA_HELPER_LANG"] {
+  case "ru": return true
+  case "en": return false
+  default: return (Locale.preferredLanguages.first ?? "").hasPrefix("ru")
+  }
+}
+
+// argv и окружение процесса своего пользователя (sysctl KERN_PROCARGS2)
+func procArgs(_ pid: pid_t) -> (args: [String], env: [String])? {
+  var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+  var size = 0
+  guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return nil }
+  var buf = [UInt8](repeating: 0, count: size)
+  guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > 4 else { return nil }
+  let argc = Int(buf.withUnsafeBytes { $0.load(as: Int32.self) })
+  var i = 4
+  while i < size && buf[i] != 0 { i += 1 } // путь запуска
+  while i < size && buf[i] == 0 { i += 1 }
+  var strs: [String] = []
+  while i < size && strs.count < argc + 2000 {
+    var j = i
+    while j < size && buf[j] != 0 { j += 1 }
+    strs.append(String(decoding: buf[i..<j], as: UTF8.self))
+    i = j + 1
+  }
+  guard argc >= 1, strs.count >= argc else { return nil }
+  return (Array(strs[0..<argc]), Array(strs[argc...].prefix { !$0.isEmpty }))
+}
+
+// Файлы svyazka.mjs этой установки: ~/.svyazka/app и тот, на который указывает обёртка ~/.local/bin/svyazka (клон git)
+func ourScripts() -> Set<String> {
+  // домашняя папка — из учётной записи, не из $HOME (его задаёт вызывающий)
+  let home = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
+  let real = { (p: String) in URL(fileURLWithPath: p).resolvingSymlinksInPath().path }
+  var s: Set<String> = [real(home + "/.svyazka/app/cli/svyazka.mjs")]
+  if let w = try? String(contentsOfFile: home + "/.local/bin/svyazka", encoding: .utf8), w.contains("файл создал установщик") {
+    for line in w.split(separator: "\n") where line.hasPrefix("exec ") {
+      let parts = line.split(separator: "'", omittingEmptySubsequences: false)
+      if parts.count >= 3, parts[1].hasSuffix("/cli/svyazka.mjs") { s.insert(real(String(parts[1]))) }
+    }
+  }
+#if PREVIEW
+  if let x = ProcessInfo.processInfo.environment["SVYAZKA_PREVIEW_SCRIPT"] { s.insert(real(x)) } // только проверочная сборка
+#endif
+  return s
+}
+
+// Помощника запустил сам агент Связки: родитель — node, первый аргумент — svyazka.mjs этой установки, без NODE_OPTIONS
+// и DYLD_* (через них в node попал бы чужой код). Тогда причину сформировал агент Связки — она показывается как есть.
+func calledByOurAgent() -> Bool {
+  let ppid = getppid()
+  var buf = [CChar](repeating: 0, count: 4096)
+  guard proc_pidpath(ppid, &buf, UInt32(buf.count)) > 0, URL(fileURLWithPath: String(cString: buf)).lastPathComponent == "node" else { return false }
+  guard let p = procArgs(ppid), p.args.count >= 2 else { return false }
+  if p.env.contains(where: { $0.hasPrefix("NODE_OPTIONS=") || $0.hasPrefix("DYLD_") }) { return false }
+  return ourScripts().contains(URL(fileURLWithPath: p.args[1]).resolvingSymlinksInPath().path)
+}
+
+// Причина в окне Touch ID при выдаче ключа хранилища. Вызвал агент Связки — его короткая причина («открыть Связку»,
+// «открыть Связку для Claude Code»). Любая другая программа — слова помощника и имя этой программы, а текст от неё —
+// только после них, одной короткой строкой (любая программа может запустить помощника).
 func loadReason(_ reason: String) -> String {
-  let ru = (Locale.preferredLanguages.first ?? "").hasPrefix("ru")
+  let ru = helperRu()
   let clean = String(reason.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || invisible($0) ? " " : Character($0) }).prefix(160)
+  if calledByOurAgent() {
+    let r = clean.trimmingCharacters(in: .whitespaces)
+    return r.isEmpty ? (ru ? "открыть Связку" : "open Keyhandoff") : r
+  }
   let who = parentName()
   return ru ? "выдать ключ хранилища Связки программе «\(who)». \(clean)" : "give the Keyhandoff vault key to “\(who)”. \(clean)"
 }
@@ -260,6 +326,10 @@ func confirm(_ reason: String) -> Int32 {
 switch args.first {
 case "--store": exit(args.count > 1 ? store(args[1]) : 2)
 case "--load": exit(args.count > 1 ? load(args[1], args.count > 2 ? args[2] : "") : 2)
+#if PREVIEW
+// только в проверочной сборке (swiftc -D PREVIEW): напечатать причину окна выдачи ключа, без Touch ID
+case "--preview": print(loadReason(args.count > 1 ? args[1] : "")); exit(0)
+#endif
 case "--delete": exit(args.count > 1 ? (SecItemDelete(query(args[1]) as CFDictionary) == errSecSuccess ? 0 : 3) : 2)
 default: exit(confirm(args.joined(separator: " ")))
 }

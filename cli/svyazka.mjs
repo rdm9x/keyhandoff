@@ -77,6 +77,7 @@ function qStore(id, raw) {
 }
 function qLoad(id, reason) {
   if (TEST) {
+    fs.appendFileSync(path.join(DIR, 'test-unlock.log'), reason + '\n'); // причина окна Touch ID — для проверки
     if (process.env.SVYAZKA_TEST_QUICK === '0') return { status: 'denied' };
     const q = readJSON(QTEST());
     return process.env.SVYAZKA_TEST_QUICK === '1' && q.id === id ? { raw: q.raw } : { status: 'none' };
@@ -251,7 +252,10 @@ async function runAgent() {
       };
       // 1. отпечаток
       if (opts.password == null && quickEnabled() && (GUI || TEST)) {
-        const q = qLoad(id, t('открыть Связку')); // macOS: «…пытается открыть Связку»
+        // macOS: «Связка пытается открыть Связку [для Claude Code]» — помощник показывает это как есть, только если его
+        // запустил агент Связки (cli/touchid.swift); окно приложения и человек в терминале — просто «открыть Связку»
+        const agentName = ({ Claude: 'Claude Code', Codex: 'Codex' })[opts.by] || (String(opts.by || '').startsWith('MCP: ') ? String(opts.by).slice(5) : null);
+        const q = qLoad(id, agentName ? t('открыть Связку для {0}', agentName) : t('открыть Связку'));
         if (q.raw) {
           try { await open(core.b64d(q.raw)); return; } catch { qDelete(id); } // ключ устарел — пароль сменили
         }
@@ -542,7 +546,7 @@ async function runAgent() {
     async lock(a, c) { lockNow(); audit(c, 'lock'); return t('Связка заблокирована'); },
     async stop(a, c) { lockNow(); audit(c, 'stop'); setTimeout(cleanupExit, 50); return t('Агент остановлен'); },
     async unlock(a, c) {
-      await ensureUnlocked(t('{0} просит открыть Связку.', who(c)));
+      await ensureUnlocked(t('{0} просит открыть Связку.', who(c)), { by: c });
       audit(c, 'unlock');
       return t('Открыто: {0}, автоблокировка через {1} мин без использования', nItems(st.data.items.length), IDLE_MIN);
     },
@@ -565,7 +569,7 @@ async function runAgent() {
     },
 
     async list({ shelf }, c) {
-      await ensureUnlocked(t('{0} просит список записей.', who(c)));
+      await ensureUnlocked(t('{0} просит список записей.', who(c)), { by: c });
       if (shelf) {
         const s = st.data.shelves.find((x) => x.name.toLowerCase().includes(shelf.toLowerCase()));
         if (!s) fail(t('Нет полки «{0}»', shelf));
@@ -577,7 +581,7 @@ async function runAgent() {
       };
     },
     async find({ q }, c) {
-      await ensureUnlocked(t('{0} ищет в Связке «{1}».', who(c), q));
+      await ensureUnlocked(t('{0} ищет в Связке «{1}».', who(c), q), { by: c });
       const needle = q.toLowerCase();
       return st.data.items.filter((it) => {
         const r = redact(it);
@@ -585,14 +589,14 @@ async function runAgent() {
       }).map(redact);
     },
     async show({ ref }, c) {
-      await ensureUnlocked(t('{0} смотрит запись «{1}».', who(c), ref));
+      await ensureUnlocked(t('{0} смотрит запись «{1}».', who(c), ref), { by: c });
       const it = resolve(ref);
       audit(c, 'show', label(it));
       return redact(it);
     },
 
     async add({ type, title, shelf, fields }, c) {
-      await ensureUnlocked(t('{0} добавляет запись «{1}».', who(c), title));
+      await ensureUnlocked(t('{0} добавляет запись «{1}».', who(c), title), { by: c });
       if (!core.FIELDS[type]) fail(t('Тип: password, ssh, token, payment или note'));
       if (!title) fail(t('Нужно название'));
       const s = findShelf(shelf || t('Разное'), true);
@@ -609,7 +613,7 @@ async function runAgent() {
       return redact(it);
     },
     async set({ ref, fields, title, shelf }, c) {
-      await ensureUnlocked(t('{0} меняет запись «{1}».', who(c), ref));
+      await ensureUnlocked(t('{0} меняет запись «{1}».', who(c), ref), { by: c });
       const it = resolve(ref);
       const next = materialize(it.type, it.title, fields, { who: who(c), shelf: shelfName(it.shelfId) });
       if ('past' in next) fail(t('Прошлые значения меняются только в приложении'));
@@ -623,7 +627,7 @@ async function runAgent() {
       return redact(it);
     },
     async rm({ ref }, c) {
-      await ensureUnlocked(t('{0} удаляет запись «{1}».', who(c), ref));
+      await ensureUnlocked(t('{0} удаляет запись «{1}».', who(c), ref), { by: c });
       const it = resolve(ref);
       await confirmSecret(t('удалить «{0}» из Связки ({1})', it.title, who(c)), {
         head: t('{0} хочет удалить запись', who(c)), title: it.title, sub: shelfName(it.shelfId), reason: t('удалить «{0}»', oneLine(it.title, 60)),
@@ -637,7 +641,7 @@ async function runAgent() {
 
     async get({ ref, field }, c) {
       if (field === 'past') fail(t('Прошлые значения видно только в приложении Связки'));
-      await ensureUnlocked(t('{0} хочет прочитать секрет «{1}».', who(c), ref));
+      await ensureUnlocked(t('{0} хочет прочитать секрет «{1}».', who(c), ref), { by: c });
       const it = resolve(ref);
       const k = field || (core.SECRET_FIELDS[it.type] || []).find((x) => it.f[x]) || Object.keys(it.f)[0];
       if (!(k in it.f)) fail(t('В «{0}» нет поля {1}', it.title, k));
@@ -649,7 +653,7 @@ async function runAgent() {
     },
     async copy({ ref, field }, c) {
       if (field === 'past') fail(t('Прошлые значения видно только в приложении Связки'));
-      await ensureUnlocked(t('{0} копирует секрет «{1}».', who(c), ref));
+      await ensureUnlocked(t('{0} копирует секрет «{1}».', who(c), ref), { by: c });
       const it = resolve(ref);
       const k = field || (core.SECRET_FIELDS[it.type] || []).find((x) => it.f[x]) || Object.keys(it.f)[0];
       if (!(k in it.f)) fail(t('В «{0}» нет поля {1}', it.title, k));
@@ -664,7 +668,7 @@ async function runAgent() {
     },
 
     async sshadd({ ref, sock }, c, conn) {
-      await ensureUnlocked(t('{0} подключается по SSH: «{1}».', who(c), ref));
+      await ensureUnlocked(t('{0} подключается по SSH: «{1}».', who(c), ref), { by: c });
       const it = resolve(ref);
       if (it.type !== 'ssh') fail(t('«{0}» — не SSH-запись', it.title));
       await approveRun([it], { programs: ['ssh'], key: 'ssh' }, 'ssh ' + (it.f.user ? it.f.user + '@' : '') + (it.f.host || ''), c, conn);
@@ -675,7 +679,7 @@ async function runAgent() {
 
     // shell: cmd — одна строка для оболочки (sh -c / cmd.exe /c — Node сам правильно экранирует для Windows)
     async run({ refs, envmap, cmd, cwd, env, sock, shell, stdin }, c, conn) {
-      await ensureUnlocked(t('{0} запускает команду с секретами: {1}.', who(c), cmd[0]));
+      await ensureUnlocked(t('{0} запускает команду с секретами: {1}.', who(c), cmd[0]), { by: c });
       const its = refs.map(resolve);
       // окружение команды — от клиента, но без переменных, через которые оболочка или программа выполнит чужой код
       env = cleanEnv(env);
@@ -747,14 +751,14 @@ async function runAgent() {
     },
 
     async approvals(a, c) {
-      await ensureUnlocked(t('{0} смотрит одобренные команды.', who(c)));
+      await ensureUnlocked(t('{0} смотрит одобренные команды.', who(c)), { by: c });
       return {
         mode: st.data.settings.runApproval || 'new',
         list: st.data.approvals.map((x) => ({ ref: (() => { const it = st.data.items.find((i) => i.id === x.item); return it ? label(it) : '—'; })(), programs: x.programs, at: new Date(x.at).toISOString().slice(0, 10) })),
       };
     },
     async approvalsRevoke({ ref, programs, all }, c) {
-      await ensureUnlocked(t('{0} отзывает одобрения команд.', who(c)));
+      await ensureUnlocked(t('{0} отзывает одобрения команд.', who(c)), { by: c });
       const before = st.data.approvals.length;
       const it = all ? null : resolve(ref);
       st.data.approvals = all ? [] : st.data.approvals.filter((x) => !(x.item === it.id && (!programs || x.programs === programs)));
@@ -764,7 +768,7 @@ async function runAgent() {
     },
     // ослабить защиту (always → new → off) — только после Touch ID: агент сам себе спрашивать не отключит
     async approvalMode({ mode }, c) {
-      await ensureUnlocked(t('{0} меняет режим одобрения команд.', who(c)));
+      await ensureUnlocked(t('{0} меняет режим одобрения команд.', who(c)), { by: c });
       const rank = { off: 0, new: 1, always: 2 };
       if (!(mode in rank)) fail('keyhandoff config run-approval off|new|always');
       const cur = st.data.settings.runApproval || 'new';
@@ -776,7 +780,7 @@ async function runAgent() {
     },
 
     async pay(a, c) {
-      await ensureUnlocked(t('{0} смотрит платежи.', who(c)));
+      await ensureUnlocked(t('{0} смотрит платежи.', who(c)), { by: c });
       return st.data.items.filter((i) => i.type === 'payment').map((i) => ({
         ref: label(i), amount: i.f.amount, currency: i.f.currency, period: periodLabel(+i.f.period) || '',
         nextDate: i.f.done ? null : i.f.nextDate || null, done: !!i.f.done,
@@ -784,7 +788,7 @@ async function runAgent() {
       })).sort((x, y) => (x.nextDate || '9') < (y.nextDate || '9') ? -1 : 1);
     },
     async paid({ ref }, c) {
-      await ensureUnlocked(t('{0} отмечает оплату «{1}».', who(c), ref));
+      await ensureUnlocked(t('{0} отмечает оплату «{1}».', who(c), ref), { by: c });
       const it = resolve(ref);
       if (it.type !== 'payment') fail(t('«{0}» — не оплата', it.title));
       core.markPaid(it);
@@ -803,7 +807,7 @@ async function runAgent() {
         audit(c, 'import', name, t('новое хранилище из бэкапа'));
         return t('Хранилище создано из бэкапа: {0}', nItems(st.data.items.length));
       }
-      await ensureUnlocked(t('{0} импортирует файл {1}.', who(c), name));
+      await ensureUnlocked(t('{0} импортирует файл {1}.', who(c), name), { by: c });
       if (core.isPlainImport(src)) {
         const { shelves, items, newShelves, skipped } = core.planPlainImport(st.data, src);
         st.data.shelves = shelves;
@@ -823,7 +827,7 @@ async function runAgent() {
 
     // Выгрузка для другого менеджера паролей: открытый файл, поэтому только после Touch ID / Windows Hello
     async export({ file, format }, c) {
-      await ensureUnlocked(t('{0} выгружает Связку в файл.', who(c)));
+      await ensureUnlocked(t('{0} выгружает Связку в файл.', who(c)), { by: c });
       if (!['csv', 'bitwarden'].includes(format)) fail(t('Формат: csv или bitwarden'));
       if (!path.isAbsolute(file)) fail(t('Нужен полный путь к файлу'));
       await confirmSecret(t('выгрузить ВСЕ записи без шифрования в {0} ({1})', path.basename(file), who(c)));
@@ -835,7 +839,7 @@ async function runAgent() {
     },
 
     async sync(a, c) {
-      await ensureUnlocked(t('{0} делает бэкап Связки.', who(c)));
+      await ensureUnlocked(t('{0} делает бэкап Связки.', who(c)), { by: c });
       const DIRS = syncDir();
       const mine = `svyazka-${HOST}.json`;
       fs.mkdirSync(DIRS, { recursive: true });

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Вшивается в svyazka-touchid (__TEXT,__info_plist): имя в рамке окна Touch ID — «Keyhandoff», а не имя файла -->
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>local.svyazka.touchid</string>
+  <key>CFBundleName</key><string>Keyhandoff</string>
+  <key>CFBundleDisplayName</key><string>Keyhandoff</string>
+</dict></plist>

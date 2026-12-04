@@ -45,6 +45,7 @@ export default {
   'Разрешить': 'Allow',
   'Запретить': 'Deny',
   'Разрешить…': 'Allow…',
+  'открыть Связку для {0}': 'open Keyhandoff for {0}',
   'Период оплаты — число месяцев: 1, 3, 6, 12, 24, 36 или 0 (разово); можно month / year': 'Payment period is a number of months: 1, 3, 6, 12, 24, 36 or 0 (one-off); month / year also work',
   'Подробнее': 'Details',
   '{0} просит ключ': '{0} asks for a key',

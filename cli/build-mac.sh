@@ -29,7 +29,7 @@ build() { # name, sources…, -- флаги
   lipo -create $parts -output "$B/$name"
 }
 
-build svyazka-touchid "$HERE/touchid.swift"
+build svyazka-touchid "$HERE/touchid.swift" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$HERE/touchid-info.plist"
 build Svyazka "$HERE/mac-app/main.swift" "$HERE/mac-app/menubar.swift" "$HERE/mac-app/nearby.swift" -framework Cocoa -framework WebKit -framework MultipeerConnectivity -framework Network
 
 # иконка

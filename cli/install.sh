@@ -20,7 +20,7 @@ if [ "$(uname)" = "Darwin" ]; then
     fi
     xattr -d com.apple.quarantine "$T" 2>/dev/null || true
   elif xcrun --find swiftc >/dev/null 2>&1; then
-    swiftc -O "$HERE/touchid.swift" -o "$T"
+    swiftc -O "$HERE/touchid.swift" -o "$T" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$HERE/touchid-info.plist"
   else
     echo "! Нет готового помощника Touch ID и Command Line Tools — Touch ID не будет работать (вместо него — окно подтверждения)" >&2
   fi

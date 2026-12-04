@@ -1,7 +1,13 @@
 # Changelog
 
-## 2.5.0 — 2026-12-04
+## 2.5.1 — 2026-12-04
 
+(2.5.0 was built but not published: this release contains all of it.)
+
+- **The Touch ID prompt speaks plainly.** Opening Keyhandoff says just «open Keyhandoff» (for an agent: «… for Claude
+  Code» / «… for Codex»), in Keyhandoff's language rather than the system's, and the prompt is titled «Keyhandoff»
+  instead of «svyazka-touchid». The «give the vault key to “program”» wording stays for any program other than
+  Keyhandoff's own agent.
 - **A simple window when an agent asks for a key (Mac).** Before Touch ID: who asks (Claude Code, Codex…), the key and
   its shelf in large type, the command on one line; programs and the full command are under «Details». The macOS
   Touch ID sheet then shows a short reason instead of the whole command. Also for agent `get` / `copy` / `rm`.

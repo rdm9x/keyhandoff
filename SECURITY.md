@@ -58,8 +58,12 @@ On Windows the vault file relies on the default ACL of your user profile (`%USER
   you can write to, edit Keyhandoff's own files, or trick you into approving. On Windows the calling process is not
   identified at all. On macOS the Keychain item with the vault key is read only by the `svyazka-touchid` helper after
   Touch ID, but any program of yours can start that helper: the Touch ID prompt then always names the program that
-  asked (“give the Keyhandoff vault key to “node” …”) — read it before touching. Lock the vault (`svyazka lock`, ⌘L)
-  when you don't need it.
+  asked (“give the Keyhandoff vault key to “node” …”) — read it before touching. Only when the helper's parent is
+  Keyhandoff's own agent (since 2.5.1: `node` whose first argument is this installation's `svyazka.mjs` — in
+  `~/.svyazka/app` or where the installer's `~/.local/bin/svyazka` points — with no `NODE_OPTIONS` or `DYLD_*` in its
+  environment, the home folder taken from the account, not from `$HOME`) does the prompt show the agent's own short
+  reason: “open Keyhandoff” or “open Keyhandoff for Claude Code”. A program that can edit those files is already past
+  this boundary (see above). Lock the vault (`svyazka lock`, ⌘L) when you don't need it.
 - **a program deliberately exfiltrating a secret it was given** via `run`: reversing it (`rev`), splitting it across
   lines, encrypting it, writing it to a file and reading the file in a later command, or sending it over the network.
   Redaction catches the value and its common encodings (base64, URL, JSON, hex) printed by accident, not a program

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn, spawnSync, execFile } from 'node:child_process';
-import { makeT } from '../i18n.js';
+import { makeT, lang as curLang } from '../i18n.js';
 import EN from '../lang/en-cli.js';
 
 // Тот же язык, что у svyazka (i18n.js — один модуль на процесс)
@@ -108,7 +108,7 @@ export function dialogConfirm(text) {
 }
 
 // Кнопка «ввести пароль» в окне Touch ID — на языке Связки (помощник читает переменную)
-const helperEnv = () => ({ ...process.env, SVYAZKA_CANCEL_TITLE: t('Ввести пароль') });
+const helperEnv = () => ({ ...process.env, SVYAZKA_CANCEL_TITLE: t('Ввести пароль'), SVYAZKA_HELPER_LANG: curLang() });
 
 // Проверка, что за компьютером владелец: 'ok' | 'denied' | 'unavailable'
 // ask (macOS) — простое окно перед Touch ID: { head, title, sub, line, details } (см. cli/touchid.swift)

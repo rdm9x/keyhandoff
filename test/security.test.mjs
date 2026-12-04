@@ -261,3 +261,15 @@ test('простое окно запроса (Mac): кто, запись, пол
   for (const k of ['head', 'title', 'sub', 'line', 'reason']) assert.doesNotMatch(ask[k], /[\n\r‪-‮⁦-⁩\u0007]/, k);
   assert.equal(ask.details, s.confirms().split('\n---\n')[0], 'полный текст окна — под «Подробнее»');
 });
+
+test('окно Touch ID при открытии: «open Keyhandoff», для агента — «… for Claude Code», без «vault key to node»', (t) => {
+  const s = sandbox({ SVYAZKA_TEST_QUICK: '1' }); t.after(s.stop);
+  assert.equal(s.run(['init']).status, 0);
+  const log = () => { try { return fs.readFileSync(path.join(s.home, 'test-unlock.log'), 'utf8'); } catch { return ''; } };
+  s.run(['ls']); // окно Touch ID ещё не включено (ключ сохраняется при первом открытии паролем)
+  fs.rmSync(path.join(s.home, 'test-unlock.log'), { force: true });
+  s.run(['ls'], { env: { SVYAZKA_TEST_PEER: 'agent' } });
+  s.run(['ls'], { env: { SVYAZKA_TEST_PEER: 'human' } });
+  const lines = log().trim().split('\n');
+  assert.deepEqual(lines, ['open Keyhandoff for Claude Code', 'open Keyhandoff'], log());
+});
