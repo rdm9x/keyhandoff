@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.5.2 — 2026-12-04
 
 - **Mac app: the window no longer stretches past its edge.** A trackpad swipe used to pull the whole page down or up and
   show a black strip behind it. Now only the lists scroll (shelves, items, the card, payments, settings), and the
