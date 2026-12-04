@@ -1444,6 +1444,8 @@ const A = {
 };
 
 app.addEventListener('click', async (e) => {
+  // переход из боковой панели (Обзор, Платежи, полка, Настройки) закрывает поиск — иначе он прятал выбранный раздел
+  if (ui.q && e.target.closest('.side a[href]')) ui.q = '';
   const el = e.target.closest('[data-act]');
   if (!el || !A[el.dataset.act]) return;
   e.preventDefault();

@@ -276,16 +276,20 @@ async function runAgent() {
     return true; // открыто этим запросом (с его паролем / отпечатком)
   }
 
-  const confirmSecret = async (what) => {
+  // ask — простое окно запроса на Mac (кто просит; крупно — запись и полка; одной строкой — для чего; what — под «Подробнее»),
+  // в окне Touch ID тогда — короткая причина ask.reason. Без ask — как раньше: весь what в окне Touch ID.
+  const confirmSecret = async (what, ask = null) => {
     // текст окна — из названий записей и команд агента: без управляющих символов, bidi и длинных строк
     what = String(what).split('\n').map((l) => oneLine(l, 400)).join('\n').slice(0, 1200);
+    if (ask) ask = { head: oneLine(ask.head, 120), title: oneLine(ask.title, 300), sub: oneLine(ask.sub, 160), line: oneLine(ask.line, 200), details: what, reason: oneLine(ask.reason, 120) };
     if (TEST && process.env.SVYAZKA_TEST_CONFIRM != null) {
       fs.appendFileSync(path.join(DIR, 'test-confirm.log'), what + '\n---\n'); // текст окна — для проверки
+      if (ask) fs.appendFileSync(path.join(DIR, 'test-ask.log'), JSON.stringify(ask) + '\n');
       if (process.env.SVYAZKA_TEST_CONFIRM === '1') return;
       fail(t('Не подтверждено'));
     }
     if (GUI) {
-      const v = sys.verifyUser(what, TOUCHID);
+      const v = ask && sys.MAC ? sys.verifyUser(ask.reason, TOUCHID, ask) : sys.verifyUser(what, TOUCHID);
       if (v === 'ok') return;
       if (v === 'denied') fail(t('Не подтверждено ({0})', sys.verifyName()));
       if (!sys.dialogConfirm(what)) fail(t('Не подтверждено'));
@@ -364,7 +368,14 @@ async function runAgent() {
     if (type === 'payment') {
       if (out.amount != null) out.amount = core.normAmount(out.amount);
       if (out.currency) out.currency = String(out.currency).toUpperCase();
-      if (out.period != null) out.period = +out.period;
+      if (out.period != null) {
+        // агенты пишут «month» / «yearly» — понимаем слова, иначе ошибка (раньше NaN молча выпадал из сумм)
+        const w = String(out.period).trim().toLowerCase();
+        const p = { month: 1, monthly: 1, мес: 1, месяц: 1, quarter: 3, quarterly: 3, квартал: 3, halfyear: 6, полгода: 6,
+          year: 12, yearly: 12, annual: 12, annually: 12, год: 12, once: 0, разово: 0 }[w] ?? (w === '' ? NaN : +w);
+        if (!core.PERIOD_MONTHS.includes(p)) fail(t('Период оплаты — число месяцев: 1, 3, 6, 12, 24, 36 или 0 (разово); можно month / year'));
+        out.period = p;
+      }
       if (out.remind != null) out.remind = +out.remind;
       if (out.autoRenew != null) out.autoRenew = /^(1|true|да|yes)$/i.test(String(out.autoRenew));
       if (out.nextDate) out.anchor = +out.nextDate.slice(8, 10);
@@ -398,7 +409,14 @@ async function runAgent() {
     if (!need.length) return;
     const names = programNames(an.programs) || t('команду');
     const note = an.unknown ? t('Команду не разобрать заранее — спрошу каждый раз.') : an.exact ? t('Одобряется только эта команда целиком.') : t('Программы: {0}', an.programs.join(', '));
-    await confirmSecret(t('{0} запускает {1} с секретами {2}', who(c), names, need.map(label).join(', ')) + '\n' + note + '\n' + t('Команда: {0}', oneLine(cmdText, 300)));
+    const titles = need.map((it) => it.title).join(', ');
+    await confirmSecret(t('{0} запускает {1} с секретами {2}', who(c), names, need.map(label).join(', ')) + '\n' + note + '\n' + t('Команда: {0}', oneLine(cmdText, 300)), {
+      head: need.length > 1 ? t('{0} просит ключи', who(c)) : t('{0} просит ключ', who(c)),
+      title: titles,
+      sub: [...new Set(need.map((it) => shelfName(it.shelfId)))].join(' · '),
+      line: t('для {0}: {1}', names, oneLine(cmdText, 120)),
+      reason: t('разрешить {0} ключ «{1}»', who(c), oneLine(titles, 60)),
+    });
     audit(c, 'approve', need.map(label).join(', '), key ? names : t('{0} (разово)', names));
     if (mode === 'new' && key) {
       st.data.approvals.push(...need.map((it) => ({ item: it.id, programs: key, at: Date.now() })));
@@ -607,7 +625,9 @@ async function runAgent() {
     async rm({ ref }, c) {
       await ensureUnlocked(t('{0} удаляет запись «{1}».', who(c), ref));
       const it = resolve(ref);
-      await confirmSecret(t('удалить «{0}» из Связки ({1})', it.title, who(c)));
+      await confirmSecret(t('удалить «{0}» из Связки ({1})', it.title, who(c)), {
+        head: t('{0} хочет удалить запись', who(c)), title: it.title, sub: shelfName(it.shelfId), reason: t('удалить «{0}»', oneLine(it.title, 60)),
+      });
       st.data.items = st.data.items.filter((i) => i.id !== it.id);
       core.tombstone(st.data, 'item', it.id);
       await persist();
@@ -621,7 +641,9 @@ async function runAgent() {
       const it = resolve(ref);
       const k = field || (core.SECRET_FIELDS[it.type] || []).find((x) => it.f[x]) || Object.keys(it.f)[0];
       if (!(k in it.f)) fail(t('В «{0}» нет поля {1}', it.title, k));
-      await confirmSecret(t('показать «{0}» → {1} ({2})', it.title, k, who(c)));
+      await confirmSecret(t('показать «{0}» → {1} ({2})', it.title, k, who(c)), {
+        head: t('{0} хочет посмотреть секрет', who(c)), title: it.title, sub: `${shelfName(it.shelfId)} · ${k}`, reason: t('показать «{0}»', oneLine(it.title, 60)),
+      });
       audit(c, 'get', label(it), k);
       return { value: it.f[k] };
     },
@@ -631,7 +653,9 @@ async function runAgent() {
       const it = resolve(ref);
       const k = field || (core.SECRET_FIELDS[it.type] || []).find((x) => it.f[x]) || Object.keys(it.f)[0];
       if (!(k in it.f)) fail(t('В «{0}» нет поля {1}', it.title, k));
-      await confirmSecret(t('скопировать «{0}» → {1} ({2})', it.title, k, who(c)));
+      await confirmSecret(t('скопировать «{0}» → {1} ({2})', it.title, k, who(c)), {
+        head: t('{0} хочет скопировать секрет', who(c)), title: it.title, sub: `${shelfName(it.shelfId)} · ${k}`, reason: t('скопировать «{0}»', oneLine(it.title, 60)),
+      });
       if (!sys.clipboardSet(String(it.f[k]))) fail(sys.LINUX ? t('Буфер обмена недоступен (нужен wl-copy или xclip)') : t('Буфер обмена недоступен'));
       clearTimeout(clipTimer);
       clipTimer = setTimeout(() => sys.clipboardSet(''), 30000);

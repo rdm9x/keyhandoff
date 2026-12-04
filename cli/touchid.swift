@@ -10,6 +10,7 @@
 // поэтому без вопросов её может прочитать только он; любой другой программе macOS покажет запрос доступа.
 
 import Foundation
+import Cocoa
 import LocalAuthentication
 import Security
 import Darwin
@@ -53,6 +54,13 @@ func store(_ account: String) -> Int32 {
   return SecItemAdd(q as CFDictionary, nil) == errSecSuccess ? 0 : 2
 }
 
+// Невидимые и меняющие направление текста символы (нулевой ширины, bidi, BOM) — ими можно спрятать или перевернуть
+// часть текста в окне. Тире и многоточие (U+2010…U+2027) — обычные знаки, их не трогаем.
+func invisible(_ u: Unicode.Scalar) -> Bool {
+  let v = u.value
+  return (0x200B...0x200F).contains(v) || (0x2028...0x202E).contains(v) || (0x2060...0x206F).contains(v) || (0xFFF9...0xFFFB).contains(v) || v == 0xFEFF
+}
+
 // Кто запустил помощника: имя файла родительского процесса (у Связки — node)
 func parentName() -> String {
   var buf = [CChar](repeating: 0, count: 4096)
@@ -64,7 +72,7 @@ func parentName() -> String {
 // текст от вызывающего (любая программа может запустить помощника) идёт только после них, одной короткой строкой.
 func loadReason(_ reason: String) -> String {
   let ru = (Locale.preferredLanguages.first ?? "").hasPrefix("ru")
-  let clean = String(reason.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || (0x200B...0x206F).contains($0.value) ? " " : Character($0) }).prefix(160)
+  let clean = String(reason.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) || invisible($0) ? " " : Character($0) }).prefix(160)
   let who = parentName()
   return ru ? "выдать ключ хранилища Связки программе «\(who)». \(clean)" : "give the Keyhandoff vault key to “\(who)”. \(clean)"
 }
@@ -84,9 +92,174 @@ func load(_ account: String, _ reason: String) -> Int32 {
   return 0
 }
 
+// ── Окно запроса перед Touch ID ──
+// Системное окно Touch ID показывает одну строку причины мелким жирным текстом («… is trying to <причина>») — в ней
+// не разобрать, что просят. Если svyazka передал SVYAZKA_ASK (JSON), сначала показываем своё простое окно: кто просит,
+// крупно — название ключа и полка, одной строкой — для чего; полный текст (программы, команда) — под «Подробнее».
+// Это окно ничего не решает само: «Разрешить» ведёт к Touch ID / паролю Mac, «Запретить», Esc, закрытие и 2 минуты
+// без ответа — отказ. Весь текст — от вызывающего (может быть от агента): управляющие символы и bidi вычищаются, длина режется.
+struct Ask: Decodable {
+  let head: String; let title: String
+  let sub: String?; let line: String?; let details: String?
+  let allow: String?; let deny: String?; let more: String?
+  let open: Bool?
+}
+
+func clean(_ s: String?, _ max: Int, lines: Bool = false) -> String {
+  let bad = CharacterSet.controlCharacters.union(.illegalCharacters)
+  let v = (s ?? "").unicodeScalars.map { u -> String in
+    if lines && u == "\n" { return "\n" }
+    if bad.contains(u) || invisible(u) { return " " }
+    return String(u)
+  }.joined()
+  return v.count > max ? String(v.prefix(max - 1)) + "…" : v
+}
+
+final class AskTarget: NSObject {
+  var details: NSScrollView!
+  var more: NSButton!
+  @objc func allow() { NSApp.stopModal(withCode: .OK) }
+  @objc func deny() { NSApp.stopModal(withCode: .cancel) }
+  @objc func toggle() {
+    details.isHidden = more.state == .off
+    details.window.map { w in w.setContentSize(w.contentView!.fittingSize) }
+  }
+}
+
+func label(_ text: String, _ font: NSFont, _ color: NSColor = .labelColor, lines: Int = 1) -> NSTextField {
+  let l = NSTextField(wrappingLabelWithString: text)
+  l.font = font; l.textColor = color
+  l.maximumNumberOfLines = lines
+  l.lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
+  l.cell?.truncatesLastVisibleLine = true
+  l.isSelectable = false
+  l.preferredMaxLayoutWidth = 352
+  return l
+}
+
+func appIcon() -> NSImage {
+  let fm = FileManager.default, home = fm.homeDirectoryForCurrentUser.path
+  for p in ["/Applications/Keyhandoff.app", home + "/Applications/Keyhandoff.app", "/Applications/Связка.app"] where fm.fileExists(atPath: p) {
+    return NSWorkspace.shared.icon(forFile: p)
+  }
+  return NSImage(systemSymbolName: "key.fill", accessibilityDescription: nil) ?? NSImage()
+}
+
+// true — «Разрешить», false — отказ, nil — окно не показать (тогда — как раньше, сразу Touch ID)
+func askPanel(_ a: Ask) -> Bool? {
+  let app = NSApplication.shared
+  app.setActivationPolicy(.accessory)
+  app.finishLaunching()
+  let W: CGFloat = 352
+  let target = AskTarget()
+
+  let icon = NSImageView(image: appIcon())
+  icon.translatesAutoresizingMaskIntoConstraints = false
+  icon.widthAnchor.constraint(equalToConstant: 40).isActive = true
+  icon.heightAnchor.constraint(equalToConstant: 40).isActive = true
+  let head = label(clean(a.head, 120), .systemFont(ofSize: 13, weight: .medium), .secondaryLabelColor, lines: 2)
+  let top = NSStackView(views: [icon, head])
+  top.orientation = .horizontal; top.alignment = .centerY; top.spacing = 10
+
+  var views: [NSView] = [top]
+  let title = label(clean(a.title, 300), .systemFont(ofSize: 17, weight: .semibold), lines: 3)
+  views.append(title)
+  let sub = clean(a.sub, 160)
+  if !sub.isEmpty { views.append(label(sub, .systemFont(ofSize: 13), .secondaryLabelColor, lines: 2)) }
+  let line = clean(a.line, 200)
+  if !line.isEmpty { views.append(label(line, .monospacedSystemFont(ofSize: 11.5, weight: .regular), .secondaryLabelColor)) }
+
+  let det = clean(a.details, 1500, lines: true)
+  if !det.isEmpty {
+    let more = NSButton(title: "", target: target, action: #selector(AskTarget.toggle))
+    more.bezelStyle = .disclosure
+    more.setButtonType(.pushOnPushOff)
+    let moreLabel = label(clean(a.more, 40).isEmpty ? "Подробнее" : clean(a.more, 40), .systemFont(ofSize: 12), .secondaryLabelColor)
+    let moreRow = NSStackView(views: [more, moreLabel])
+    moreRow.orientation = .horizontal; moreRow.spacing = 4
+    let click = NSClickGestureRecognizer(target: more, action: #selector(NSButton.performClick(_:)))
+    moreLabel.addGestureRecognizer(click)
+    views.append(moreRow)
+
+    let tv = NSTextView()
+    tv.string = det
+    tv.isEditable = false; tv.isSelectable = true
+    tv.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+    tv.textColor = .secondaryLabelColor
+    tv.drawsBackground = false
+    tv.textContainerInset = NSSize(width: 4, height: 6)
+    tv.isVerticallyResizable = true
+    tv.textContainer?.widthTracksTextView = true
+    let sv = NSScrollView()
+    sv.documentView = tv
+    sv.hasVerticalScroller = true
+    sv.borderType = .lineBorder
+    sv.drawsBackground = false
+    sv.translatesAutoresizingMaskIntoConstraints = false
+    sv.widthAnchor.constraint(equalToConstant: W).isActive = true
+    sv.heightAnchor.constraint(equalToConstant: 110).isActive = true
+    tv.frame = NSRect(x: 0, y: 0, width: W - 4, height: 110)
+    tv.autoresizingMask = [.width]
+    target.details = sv; target.more = more
+    sv.isHidden = a.open != true
+    more.state = a.open == true ? .on : .off
+    views.append(sv)
+  }
+
+  let deny = NSButton(title: clean(a.deny, 30).isEmpty ? "Запретить" : clean(a.deny, 30), target: target, action: #selector(AskTarget.deny))
+  deny.keyEquivalent = "\u{1b}"
+  let allow = NSButton(title: clean(a.allow, 30).isEmpty ? "Разрешить" : clean(a.allow, 30), target: target, action: #selector(AskTarget.allow))
+  allow.keyEquivalent = "\r"
+  for b in [deny, allow] { b.controlSize = .large; b.translatesAutoresizingMaskIntoConstraints = false; b.widthAnchor.constraint(greaterThanOrEqualToConstant: 110).isActive = true }
+  let spacer = NSView()
+  let buttons = NSStackView(views: [spacer, deny, allow])
+  buttons.orientation = .horizontal; buttons.spacing = 8
+  buttons.translatesAutoresizingMaskIntoConstraints = false
+  buttons.widthAnchor.constraint(equalToConstant: W).isActive = true
+  views.append(buttons)
+
+  let stack = NSStackView(views: views)
+  stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
+  stack.setCustomSpacing(14, after: top)
+  stack.setCustomSpacing(16, after: views[views.count - 2])
+  stack.edgeInsets = NSEdgeInsets(top: 30, left: 24, bottom: 20, right: 24)
+  for v in views where v is NSTextField { v.translatesAutoresizingMaskIntoConstraints = false; v.widthAnchor.constraint(equalToConstant: W).isActive = true }
+  head.widthAnchor.constraint(equalToConstant: W - 50).isActive = true
+
+  let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: W + 48, height: 200), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+  panel.titlebarAppearsTransparent = true
+  panel.titleVisibility = .hidden
+  panel.isMovableByWindowBackground = true
+  panel.level = .modalPanel
+  panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+  panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
+  panel.standardWindowButton(.zoomButton)?.isHidden = true
+  panel.contentView = stack
+  panel.setContentSize(stack.fittingSize)
+  panel.center()
+  NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: panel, queue: nil) { _ in app.stopModal(withCode: .cancel) }
+  app.activate(ignoringOtherApps: true)
+  panel.makeKeyAndOrderFront(nil)
+  panel.makeFirstResponder(allow)
+  // без ответа 2 минуты — отказ
+  let timer = Timer(timeInterval: 120, repeats: false) { _ in app.stopModal(withCode: .cancel) }
+  RunLoop.main.add(timer, forMode: .modalPanel)
+  let r = app.runModal(for: panel)
+  timer.invalidate()
+  panel.orderOut(nil)
+  return r == .OK
+}
+
+func confirm(_ reason: String) -> Int32 {
+  if let j = ProcessInfo.processInfo.environment["SVYAZKA_ASK"], let d = j.data(using: .utf8), let a = try? JSONDecoder().decode(Ask.self, from: d) {
+    if askPanel(a) == false { return 1 }
+  }
+  return verify(reason)
+}
+
 switch args.first {
 case "--store": exit(args.count > 1 ? store(args[1]) : 2)
 case "--load": exit(args.count > 1 ? load(args[1], args.count > 2 ? args[2] : "") : 2)
 case "--delete": exit(args.count > 1 ? (SecItemDelete(query(args[1]) as CFDictionary) == errSecSuccess ? 0 : 3) : 2)
-default: exit(verify(args.joined(separator: " ")))
+default: exit(confirm(args.joined(separator: " ")))
 }

@@ -111,9 +111,12 @@ export function dialogConfirm(text) {
 const helperEnv = () => ({ ...process.env, SVYAZKA_CANCEL_TITLE: t('Ввести пароль') });
 
 // Проверка, что за компьютером владелец: 'ok' | 'denied' | 'unavailable'
-export function verifyUser(reason, touchidHelper) {
+// ask (macOS) — простое окно перед Touch ID: { head, title, sub, line, details } (см. cli/touchid.swift)
+export function verifyUser(reason, touchidHelper, ask = null) {
   if (MAC && touchidHelper && fs.existsSync(touchidHelper)) {
-    const r = spawnSync(touchidHelper, [reason], { stdio: 'ignore', env: helperEnv() });
+    const env = helperEnv();
+    if (ask) env.SVYAZKA_ASK = JSON.stringify({ ...ask, allow: t('Разрешить…'), deny: t('Запретить'), more: t('Подробнее') });
+    const r = spawnSync(touchidHelper, [reason], { stdio: 'ignore', env });
     return r.status === 0 ? 'ok' : r.status === 2 ? 'unavailable' : 'denied';
   }
   if (WIN) {

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **A simple window when an agent asks for a key (Mac).** Before Touch ID: who asks (Claude Code, Codex…), the key and
+  its shelf in large type, the command on one line; programs and the full command are under «Details». The macOS
+  Touch ID sheet then shows a short reason instead of the whole command. Also for agent `get` / `copy` / `rm`.
+- **App window tidied up.** The sidebar's top (search, Overview, Payments) and bottom (theme, settings, lock) stay in
+  place; only the shelf list scrolls, and nothing slides under the window buttons. Item names in lists get two lines
+  and the middle column is wider; long shelf names wrap; the item icon stays at the top, so switching items doesn't
+  shift it. The title field in the editor spans the full width, the «What to add?» cards fit narrow windows, a narrow
+  window gets a blurred strip under the window buttons, and going to a section from the sidebar closes the search.
+- Dashes and ellipses are no longer dropped from Touch ID texts.
+- `add payment --period month` (or `year`, `quarter`…) is understood; an unknown period is an error instead of a
+  payment that silently didn't count in the monthly totals.
 - **Sync nearby: pair two devices once, then keys move by themselves.** Settings → «Pair a device»: the same 6-digit
   code on both screens, Touch ID on both. Two Macs find each other over Bluetooth / peer-to-peer Wi-Fi with no shared
   network; Windows and Linux over the same Wi-Fi. The menu bar shows «Paired: … · synced 2 min ago». Agents can't pair.

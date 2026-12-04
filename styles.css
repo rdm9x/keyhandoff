@@ -232,6 +232,8 @@ a.row:active, button.row:active { background: var(--press); }
 .rt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .rt b { font-weight: 570; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rt small { color: var(--muted); font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* записи: название — до двух строк (агенты называют длинно), подпись — одна строка */
+a.row .rt b { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; overflow-wrap: anywhere; }
 
 /* иконка типа */
 .ti {
@@ -429,8 +431,10 @@ select {
 .err { color: var(--red); font-size: 14px; margin: 0; }
 
 /* запись */
-.hero { display: flex; align-items: center; gap: 14px; margin: 2px 4px 18px; }
-.hero h1 { margin: 0; font-size: 25px; letter-spacing: -.025em; line-height: 1.2; word-break: break-word; }
+/* иконка — по верху названия: при переходе между записями с названием в 1 и 3 строки ничего не прыгает */
+.hero { display: flex; align-items: flex-start; gap: 14px; margin: 2px 4px 18px; }
+.hero > .ti { flex: none; }
+.hero h1 { margin: 0; font-size: 25px; letter-spacing: -.025em; line-height: 1.2; overflow-wrap: anywhere; }
 .hero small { font-size: 14px; }
 .fv {
   position: relative;
@@ -528,7 +532,7 @@ select {
 #app:has(> .desk) { max-width: none; padding: 0; }
 .desk {
   display: grid;
-  grid-template-columns: 196px minmax(250px, 320px) minmax(0, 1fr); /* компактно: окно по умолчанию 960×620 */
+  grid-template-columns: 196px minmax(270px, 350px) minmax(0, 1fr); /* компактно: окно по умолчанию 960×620 */
   height: 100vh; height: 100dvh;
   font-size: 14px;
 }
@@ -541,7 +545,7 @@ select {
 
 /* боковая панель */
 .side {
-  display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden;
   padding: 14px 10px 12px;
   border-right: 1px solid var(--sep);
   background: linear-gradient(180deg, var(--g1), var(--g2));
@@ -553,6 +557,15 @@ select {
 .side .search svg { width: 15px; height: 15px; }
 .side .search input { font-size: 13.5px; }
 .snav { display: flex; flex-direction: column; gap: 1px; }
+/* шапка (название, поиск, Обзор, Платежи) и подвал (тема, настройки, замок) стоят на месте; прокручивается только список полок,
+   и он обрезается под шапкой — ничего не заезжает под кнопки окна */
+.side > :not(.shelves) { flex: none; }
+.snav.shelves {
+  flex: 1 1 0; min-height: 60px; overflow-y: auto; overscroll-behavior: contain;
+  margin: -6px -10px 0; padding: 6px 10px;
+  -webkit-mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 10px), transparent);
+  mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 10px), transparent);
+}
 .sn {
   display: flex; align-items: center; gap: 9px;
   padding: 6px 9px; border-radius: 8px; font-size: 13.5px;
@@ -578,7 +591,7 @@ select {
   display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; background: var(--red);
 }
 .badge.amber { background: var(--amber); color: #1d1300; }
-.sfoot { margin-top: auto; display: flex; gap: 4px; padding-top: 6px; }
+.sfoot { display: flex; gap: 4px; margin-top: -4px; padding-top: 8px; border-top: 1px solid var(--sep); }
 .sfoot .grow { flex: 1; }
 .sfoot .icon-btn { width: 32px; height: 32px; border-radius: 8px; color: var(--muted); }
 .sfoot .icon-btn:hover, .sfoot .icon-btn.on { background: var(--press); color: var(--text); }
@@ -587,6 +600,8 @@ select {
 /* заголовок средней колонки */
 .mhead { display: flex; align-items: center; gap: 8px; min-height: 34px; margin: 0 2px 10px; }
 .mhead h2 { margin: 0; font-size: 18px; letter-spacing: -.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* длинное название полки — в две строки, а не «Сервер Пом…» */
+.mhead h2 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.2; overflow-wrap: anywhere; }
 .mhead .hdot { width: 10px; height: 10px; }
 .mhead .cnt { flex: 1; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mhead h2 + .btn-add { margin-left: auto; }
@@ -682,18 +697,19 @@ select {
 .desk .pill { height: 30px; font-size: 13px; }
 .desk .welcome b { font-size: 16px; }
 
-.desk .types { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.desk .types { grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; }
 .desk .type { min-height: 92px; padding: 12px; gap: 10px; }
 .desk .type:hover { background: var(--g1); }
 .desk .type .rt b { font-size: 14.5px; }
 .desk .type:last-child:nth-child(odd) { grid-column: auto; flex-direction: column; align-items: stretch; min-height: 92px; }
 
 @media (min-width: 1400px) {
-  .desk { grid-template-columns: 250px 400px minmax(0, 1fr); }
+  .desk { grid-template-columns: 240px 420px minmax(0, 1fr); }
 }
 .desk .actions .btn { width: auto; }
 .desk #f-item > .card, .desk #f-shelf > .card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
 .desk #f-item > .card > .tag,
+.desk #f-item > .card > .f:has([name=title]), /* длинные названия видны целиком */
 .desk #f-item > .card > .f:has(.multi),
 .desk #f-item > .card > .two,
 .desk #f-item > .card > .check,
@@ -706,6 +722,12 @@ select {
 .macwin .side { padding-top: 40px; }
 .macwin .mid, .macwin .detail { padding-top: 36px; }
 .macwin #app:not(:has(> .desk)) { padding-top: 40px; }
+/* узкое окно прокручивается целиком: сверху — размытая полоса под кнопками окна, текст под ними не читается поверх */
+.macwin #app:not(:has(> .desk))::before {
+  content: ''; position: fixed; z-index: 30; left: 0; right: 0; top: 0; height: 34px; pointer-events: none;
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  -webkit-mask-image: linear-gradient(#000 65%, transparent); mask-image: linear-gradient(#000 65%, transparent);
+}
 /* в узкой средней колонке плашка бэкапа: кнопка — под текстом, а не сжимает его */
 .desk .mid .banner { flex-wrap: wrap; row-gap: 8px; }
 .desk .mid .banner .rt { flex: 1 1 150px; }

@@ -246,3 +246,18 @@ test('текст окна одобрения: без переводов стро
   const lines = text.split('\n---\n')[0].split('\n');
   assert.ok(lines.some((l) => /^Command: .*⏎ Allow\? Yes/.test(l)), text);
 });
+
+test('простое окно запроса (Mac): кто, запись, полка, одна строка команды; полный текст — под «Подробнее»; без управляющих символов', (t) => {
+  const s = sandbox(); t.after(s.stop);
+  s.run(['init']);
+  s.run(['add', 'password', 'Prod‮db', '--shelf', 'Servers', '--login', 'u', '--password', 'gen']);
+  s.run(['run', 'Prod‮db', '--', process.execPath, '-e', '1 // \nAllow? Yes\u0007'], { confirm: '0', env: { CLAUDECODE: '1' } });
+  const ask = JSON.parse(fs.readFileSync(path.join(s.home, 'test-ask.log'), 'utf8').trim().split('\n')[0]);
+  assert.equal(ask.head, 'Claude Code asks for a key');
+  assert.match(ask.title, /^Prod db$/);
+  assert.equal(ask.sub, 'Servers');
+  assert.match(ask.line, /^for node: /);
+  assert.match(ask.reason, /^allow Claude Code to use “Prod db”$/);
+  for (const k of ['head', 'title', 'sub', 'line', 'reason']) assert.doesNotMatch(ask[k], /[\n\r‪-‮⁦-⁩\u0007]/, k);
+  assert.equal(ask.details, s.confirms().split('\n---\n')[0], 'полный текст окна — под «Подробнее»');
+});
