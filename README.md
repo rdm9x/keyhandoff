@@ -221,6 +221,11 @@ Item types: `password`, `ssh`, `token` (a value or a whole `.env`), `payment`, `
   a single file, `~/.svyazka/vault.json`.
 - **Backup and multiple computers** — `keyhandoff sync` writes an encrypted copy to a folder (iCloud Drive / OneDrive by
   default) and merges changes from your other computers.
+- **Sync nearby** — pair two of your computers once in Settings → «Pair a device» (the same 6-digit code on both
+  screens, Touch ID on both); after that they exchange the vault by themselves when they are near each other. Two Macs
+  find each other over Bluetooth / peer-to-peer Wi-Fi without a shared network; Windows and Linux need the same Wi-Fi.
+  Only the encrypted file travels, only between paired devices, with no server. Agents can't pair devices. Both
+  computers end up with the same master password. It doesn't work over the internet: when apart, use `keyhandoff sync`.
 - **Move in and out** — import from Bitwarden, 1Password, KeePassXC and browsers; notes and 2FA secrets land in hidden
   fields agents never see. Export back to Bitwarden JSON or CSV.
 - **Signed updates** — `keyhandoff update` installs only releases signed with the author's Ed25519 key.

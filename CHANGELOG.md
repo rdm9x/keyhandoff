@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.5.0 — 2026-12-04
 
 - **A simple window when an agent asks for a key (Mac).** Before Touch ID: who asks (Claude Code, Codex…), the key and
   its shelf in large type, the command on one line; programs and the full command are under «Details». The macOS
