@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Mac: Touch ID right in the request window.** When an agent asks for a key, the Keyhandoff window now shows the
+  fingerprint sensor and waits for a touch: one touch allows it, no second system window. «Allow…» stays for the Mac
+  password (no sensor, lid closed, finger not recognized); «Deny», Esc, closing or 2 minutes without an answer refuse.
+
 ## 2.5.2 — 2026-12-04
 
 - **Mac app: the window no longer stretches past its edge.** A trackpad swipe used to pull the whole page down or up and

@@ -115,7 +115,7 @@ const helperEnv = () => ({ ...process.env, SVYAZKA_CANCEL_TITLE: t('Ввести
 export function verifyUser(reason, touchidHelper, ask = null) {
   if (MAC && touchidHelper && fs.existsSync(touchidHelper)) {
     const env = helperEnv();
-    if (ask) env.SVYAZKA_ASK = JSON.stringify({ ...ask, allow: t('Разрешить…'), deny: t('Запретить'), more: t('Подробнее') });
+    if (ask) env.SVYAZKA_ASK = JSON.stringify({ ...ask, allow: t('Разрешить…'), deny: t('Запретить'), more: t('Подробнее'), touch: t('Приложите палец, чтобы разрешить') });
     const r = spawnSync(touchidHelper, [reason], { stdio: 'ignore', env });
     return r.status === 0 ? 'ok' : r.status === 2 ? 'unavailable' : 'denied';
   }

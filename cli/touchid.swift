@@ -12,6 +12,7 @@
 import Foundation
 import Cocoa
 import LocalAuthentication
+import LocalAuthenticationEmbeddedUI
 import Security
 import Darwin
 
@@ -162,12 +163,14 @@ func load(_ account: String, _ reason: String) -> Int32 {
 // Системное окно Touch ID показывает одну строку причины мелким жирным текстом («… is trying to <причина>») — в ней
 // не разобрать, что просят. Если svyazka передал SVYAZKA_ASK (JSON), сначала показываем своё простое окно: кто просит,
 // крупно — название ключа и полка, одной строкой — для чего; полный текст (программы, команда) — под «Подробнее».
-// Это окно ничего не решает само: «Разрешить» ведёт к Touch ID / паролю Mac, «Запретить», Esc, закрытие и 2 минуты
-// без ответа — отказ. Весь текст — от вызывающего (может быть от агента): управляющие символы и bidi вычищаются, длина режется.
+// Это окно ничего не решает само. Если есть Touch ID — в окне сразу значок отпечатка (LAAuthenticationView): касание
+// датчика и есть разрешение, отдельного системного окна нет. Для каждого запроса — свой LAContext (касание относится
+// только к этому запросу, повторное использование выключено). «Разрешить…» — запасной путь: системное окно с паролем Mac
+// (нет датчика, крышка закрыта, Touch ID не узнал палец). «Запретить», Esc, закрытие и 2 минуты без ответа — отказ. Весь текст — от вызывающего (может быть от агента): управляющие символы и bidi вычищаются, длина режется.
 struct Ask: Decodable {
   let head: String; let title: String
   let sub: String?; let line: String?; let details: String?
-  let allow: String?; let deny: String?; let more: String?
+  let allow: String?; let deny: String?; let more: String?; let touch: String?
   let open: Bool?
 }
 
@@ -180,6 +183,10 @@ func clean(_ s: String?, _ max: Int, lines: Bool = false) -> String {
   }.joined()
   return v.count > max ? String(v.prefix(max - 1)) + "…" : v
 }
+
+// чем закончилось окно запроса
+enum AskResult { case touched, allow, deny }
+let touchedCode = NSApplication.ModalResponse(rawValue: 7701)   // Touch ID в самом окне — пройден
 
 final class AskTarget: NSObject {
   var details: NSScrollView!
@@ -211,8 +218,7 @@ func appIcon() -> NSImage {
   return NSImage(systemSymbolName: "key.fill", accessibilityDescription: nil) ?? NSImage()
 }
 
-// true — «Разрешить», false — отказ, nil — окно не показать (тогда — как раньше, сразу Touch ID)
-func askPanel(_ a: Ask) -> Bool? {
+func askPanel(_ a: Ask, reason: String) -> AskResult {
   let app = NSApplication.shared
   app.setActivationPolicy(.accessory)
   app.finishLaunching()
@@ -282,6 +288,23 @@ func askPanel(_ a: Ask) -> Bool? {
   buttons.orientation = .horizontal; buttons.spacing = 8
   buttons.translatesAutoresizingMaskIntoConstraints = false
   buttons.widthAnchor.constraint(equalToConstant: W).isActive = true
+
+  // Touch ID прямо в окне: свой контекст на этот запрос, без повторного использования прошлого касания.
+  // SVYAZKA_NO_EMBED=1 — без него (проверка запасного пути)
+  var ctx: LAContext? = LAContext()
+  ctx?.touchIDAuthenticationAllowableReuseDuration = 0
+  var probe: NSError?
+  if ProcessInfo.processInfo.environment["SVYAZKA_NO_EMBED"] == "1" || ctx?.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &probe) != true { ctx = nil }
+  if let ctx {
+    let finger = LAAuthenticationView(context: ctx, controlSize: .regular)
+    finger.translatesAutoresizingMaskIntoConstraints = false
+    finger.widthAnchor.constraint(equalToConstant: 30).isActive = true
+    finger.heightAnchor.constraint(equalToConstant: 30).isActive = true
+    let hint = label(clean(a.touch, 60).isEmpty ? "Приложите палец, чтобы разрешить" : clean(a.touch, 60), .systemFont(ofSize: 13, weight: .medium), .labelColor)
+    let row = NSStackView(views: [finger, hint])
+    row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 10
+    views.append(row)
+  }
   views.append(buttons)
 
   let stack = NSStackView(views: views)
@@ -310,15 +333,29 @@ func askPanel(_ a: Ask) -> Bool? {
   // без ответа 2 минуты — отказ
   let timer = Timer(timeInterval: 120, repeats: false) { _ in app.stopModal(withCode: .cancel) }
   RunLoop.main.add(timer, forMode: .modalPanel)
+  // окно уже на экране (кто, ключ, полка видны до касания) — сразу ждём палец. Успех — только настоящая биометрия
+  // этого контекста; ошибка (не узнал, заблокирован) — окно остаётся, дальше кнопкой «Разрешить…» через пароль Mac
+  if let ctx {
+    ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason.isEmpty ? "Связка" : reason) { ok, _ in
+      guard ok else { return }
+      RunLoop.main.perform(inModes: [.modalPanel, .default]) { if panel.isVisible { app.stopModal(withCode: touchedCode) } }
+      CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+  }
   let r = app.runModal(for: panel)
   timer.invalidate()
+  ctx?.invalidate()   // ответили кнопкой / закрыли / время вышло — касание больше не принимается
   panel.orderOut(nil)
-  return r == .OK
+  return r == touchedCode ? .touched : r == .OK ? .allow : .deny
 }
 
 func confirm(_ reason: String) -> Int32 {
   if let j = ProcessInfo.processInfo.environment["SVYAZKA_ASK"], let d = j.data(using: .utf8), let a = try? JSONDecoder().decode(Ask.self, from: d) {
-    if askPanel(a) == false { return 1 }
+    switch askPanel(a, reason: reason) {
+    case .touched: return 0          // палец приложен в окне запроса
+    case .deny: return 1
+    case .allow: break               // запасной путь: системное окно (Touch ID или пароль Mac)
+    }
   }
   return verify(reason)
 }
